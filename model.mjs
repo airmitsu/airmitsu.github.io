@@ -1,0 +1,215 @@
+// Lengths are in mm. Angles are in radians.
+export const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
+export const axes = [0,1,2].map(i => {
+  const a = -Math.PI/2 + i*2*Math.PI/3;
+  return [Math.cos(a),Math.sin(a),0];
+});
+const add = (a,b) => a.map((x,i) => x+b[i]);
+const subtract = (a,b) => a.map((x,i) => x-b[i]);
+const scale = (v,k) => v.map(x => x*k);
+const dot = (a,b) => a.reduce((sum,x,i) => sum+x*b[i],0);
+const cross = ([x,y,z],[u,v,w]) => [y*w-z*v,z*u-x*w,x*v-y*u];
+const norm = v => Math.hypot(...v);
+const unit = v => scale(v,1/norm(v));
+export const limits = { leg: 78, screw: 1.2, slide: 32, pitch: 1, level: 90 };
+const hingeRadius = 65;
+const knobRadius = 45;
+const footRadius = 470;
+const footTravel = 55;
+const worldUp = [0,0,1];
+
+function frame(yaw,pitch,roll) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const p = Math.cos(pitch), q = Math.sin(pitch);
+  const r = Math.cos(roll), t = Math.sin(roll);
+  const x = [c*p,s*p,-q];
+  const y = [c*q*t-s*r,s*q*t+c*r,p*t];
+  return [x,y,cross(x,y)];
+}
+const transform = (basis,v) => add(add(scale(basis[0],v[0]),scale(basis[1],v[1])),scale(basis[2],v[2]));
+const height = (game,x,y) => game.slope[0]*x + game.slope[1]*y;
+const contactHeight = (game,i,x,y) => height(game,x,y)-game.settlement[i];
+
+function residual(game,pose) {
+  const center = pose.slice(0,3);
+  const basis = frame(...pose.slice(3));
+  return game.feet.flatMap(([x,y],i) => {
+    const radial = axes[i];
+    const tangent = [-radial[1],radial[0],0];
+    const hinge = add(center,transform(basis,scale(radial,hingeRadius)));
+    const leg = subtract([x,y,contactHeight(game,i,x,y)],hinge);
+    // A leg swings radially about its hinge and has the selected length.
+    return [dot(leg,transform(basis,tangent)),norm(leg)-game.lengths[i]];
+  });
+}
+
+function solveLinear(matrix,values) {
+  const rows = matrix.map((r,i)=>[...r,values[i]]);
+  const n = rows.length;
+  for(let col=0;col<n;col++) {
+    let pivot=col;
+    for(let i=col+1;i<n;i++) if(Math.abs(rows[i][col])>Math.abs(rows[pivot][col])) pivot=i;
+    [rows[col],rows[pivot]]=[rows[pivot],rows[col]];
+    const divisor=rows[col][col];
+    if(Math.abs(divisor)<1e-9) return null;
+    rows[col]=rows[col].map(x=>x/divisor);
+    for(let i=0;i<n;i++) if(i!==col) {
+      const factor=rows[i][col];
+      rows[i]=rows[i].map((x,j)=>x-factor*rows[col][j]);
+    }
+  }
+  return rows.map(r=>r[n]);
+}
+
+function tripod(game) {
+  let pose=[...(game.pose ?? [0,0,1250,0,0,0])];
+  for(let step=0;step<18;step++) {
+    const errors=residual(game,pose);
+    if(norm(errors)<1e-6) { game.pose=pose; return pose; }
+    const columns=pose.map((_,i)=>{
+      const next=[...pose], delta=i<3?.001:.000001;
+      next[i]+=delta;
+      return scale(subtract(residual(game,next),errors),1/delta);
+    });
+    const update=solveLinear(errors.map((_,i)=>columns.map(c=>c[i])),scale(errors,-1));
+    if(!update) break;
+    let improved=false;
+    for(let damping=1;damping>=1/64;damping/=2) {
+      const next=add(pose,scale(update,damping));
+      if(norm(residual(game,next))<norm(errors)) { pose=next; improved=true; break; }
+    }
+    if(!improved) break;
+  }
+  return null;
+}
+
+export function measure(game) {
+  const pose=tripod(game);
+  if(!pose) return null;
+  const base=frame(...pose.slice(3));
+  const support=axes.map((v,i)=>add(scale(v,knobRadius),[0,0,45+game.screws[i]+dot(v,game.clampTilt)*knobRadius]));
+  const n=unit(cross(subtract(support[1],support[0]),subtract(support[2],support[0])));
+  const x=unit(subtract([1,0,0],scale(n,n[0])));
+  const y=cross(n,x);
+  const basis=[x,y,n].map(v=>transform(base,v));
+  const center=add(pose.slice(0,3),transform(base,[...game.slide,45+game.screws.reduce((a,b)=>a+b)/3]));
+  const optic=add(center,scale(basis[2],55));
+  const downward=scale(basis[2],-1);
+  const groundNormal=[-game.slope[0],-game.slope[1],1];
+  const hit=add(optic,scale(downward,-dot(groundNormal,optic)/dot(groundNormal,downward)));
+  const target=[...game.mark,height(game,...game.mark)];
+  const ray=subtract(target,optic), depth=dot(ray,downward);
+  const tilt=basis.slice(0,2).map(v=>dot(v,worldUp));
+  return {
+    hit, angle: Math.atan2(Math.hypot(...tilt),dot(basis[2],worldUp))*648000/Math.PI,
+    tilt, projection: basis.slice(0,2).map(v=>dot(ray,v)/depth),
+    centering: norm(subtract(target,hit))
+  };
+}
+
+// For a horizontal head, the three hinge-plane constraints determine
+// its yaw and horizontal center. The permitted head heights follow from the three leg strokes.
+export function reachableSetup(game) {
+  let cosine=0, sine=0;
+  game.feet.forEach(([x,y],i)=>{
+    const [u,v]=axes[i];
+    cosine+=u*x+v*y;
+    sine+=u*y-v*x;
+  });
+  const yaw=Math.atan2(sine,cosine);
+  const basis=frame(yaw,0,0);
+  const tangents=axes.map(([x,y])=>transform(basis,[-y,x,0]));
+  const center=tangents.reduce((sum,t,i)=>{
+    const [x,y]=game.feet[i];
+    return add(sum,scale(t,2*(t[0]*x+t[1]*y)/3));
+  },[0,0,1250]);
+  const slide=subtract([...game.mark,1250],center);
+  if(norm(slide)>limits.slide-1) return false;
+  let lower=-Infinity, upper=Infinity;
+  const shortest=game.nominal-limits.leg+1;
+  const longest=game.nominal+limits.leg-1;
+  for(const [i,[x,y]] of game.feet.entries()) {
+    const hinge=add(center,transform(basis,scale(axes[i],hingeRadius)));
+    const runSquared=(x-hinge[0])**2+(y-hinge[1])**2;
+    if(runSquared>=longest**2) return false;
+    const ground=contactHeight(game,i,x,y);
+    lower=Math.max(lower,ground+Math.sqrt(Math.max(0,shortest**2-runSquared)));
+    upper=Math.min(upper,ground+Math.sqrt(longest**2-runSquared));
+  }
+  return lower<=upper;
+}
+
+export function initialFoot(index,across,outward) {
+  const [x,y]=axes[index];
+  const radius=footRadius+outward*footTravel;
+  const sideways=9*across;
+  return [radius*x-sideways*y,radius*y+sideways*x];
+}
+
+export function createGame(rand=Math.random) {
+  const a=rand()*2*Math.PI, slope=.003+rand()*.005;
+  const game={
+    slope:[slope*Math.cos(a),slope*Math.sin(a)],
+    feet:axes.map((_,i)=>initialFoot(i,0,0)),
+    lengths:[], settlement:[0,0,0], clampTilt:[0,0,0], screws:[0,0,0], slide:[0,0], mark:[0,0]
+  };
+  const flatLengths=game.feet.map(([x,y],i)=>Math.hypot(x-hingeRadius*axes[i][0],y-hingeRadius*axes[i][1],1250-height(game,x,y)));
+  game.lengths=flatLengths;
+  const level=measure(game);
+  game.mark=[level.hit[0]+8,level.hit[1]-7];
+  game.nominal=Math.hypot(footRadius-hingeRadius,1250);
+  game.lengths=[game.nominal,game.nominal,game.nominal];
+  return game;
+}
+
+export function seatFeet(game,rand=Math.random) {
+  const maxScrewTilt=Math.atan(4*limits.screw/(3*knobRadius))*648000/Math.PI;
+  const previousPose=game.pose;
+  let fallback;
+  const first=Math.floor(rand()*3);
+  for(let attempt=0;attempt<12;attempt++) {
+    const deep=(first+attempt)%3;
+    game.settlement=axes.map((_,i)=>3*(i===deep?29+rand()*5:1+rand()*4));
+    game.pose=previousPose;
+    const reading=measure(game);
+    if(!reading || !reachableSetup(game)) continue;
+    if(!fallback || reading.angle>fallback.reading.angle) {
+      fallback={depths:game.settlement,pose:game.pose,reading};
+    }
+    if(reading.angle>maxScrewTilt+limits.level) return reading;
+  }
+  game.settlement=fallback?.depths ?? [0,0,0];
+  game.pose=fallback?.pose ?? previousPose;
+  return fallback?.reading ?? measure(game);
+}
+
+export function circularBubbleOffset(tilt,placingFeet) {
+  const magnitude=Math.hypot(...tilt);
+  if(magnitude===0) return [0,0];
+  // Blend a sensitive center with travel reserved for large tilts.
+  const radius=placingFeet
+    ?42*Math.tanh(magnitude*8200/42)
+    :14*Math.tanh(magnitude/.003)+28*Math.tanh(magnitude/.42);
+  return tilt.map(value=>value*radius/magnitude);
+}
+
+export function tightenPlate(game,rand=Math.random) {
+  const direction=rand()*2*Math.PI;
+  const magnitude=Math.tan((25+rand()*50)*Math.PI/648000);
+  game.clampTilt=[magnitude*Math.cos(direction),magnitude*Math.sin(direction),0];
+  return measure(game);
+}
+
+export const innerAngle=10/450;
+export function score(reading) {
+  const offCenter=Math.hypot(...reading.projection)/innerAngle;
+  const offLevel=reading.angle/limits.level;
+  if(offCenter>1 || offLevel>1) return 0;
+  return Math.max(1,Math.round(100-50*(offCenter+offLevel)));
+}
+
+export const timeLimit = 120;
+export function timedScore(base,seconds) {
+  const adjustment=base===0?0:60-seconds;
+  return {adjustment,total:Math.max(0,base+adjustment)};
+}
