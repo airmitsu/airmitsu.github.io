@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, tightenPlate, score, timedScore, timeLimit } from './model.mjs?v=27';
-import { createHistory, summarize } from './history.mjs?v=27';
+import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, tightenPlate, score, timedScore, timeLimit } from './model.mjs?v=28';
+import { createHistory, summarize } from './history.mjs?v=28';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -55,7 +55,7 @@ function newRound() {
   round++;
   for(const index of [1,2]) game.feet[index]=footAt(index,footPoints[index]);
   reading=measure(game);
-  setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=0;
+  setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=Math.random()*2*Math.PI;
   stopBubble();
   pointers.clear();
   render();
@@ -97,7 +97,7 @@ function render() {
     const [x,y]=legPoint(i);
     translate(foot,x,y);
     const extension=(game.lengths[i]-game.nominal)/limits.leg;
-    const joint=.65-extension*.2;
+    const joint=.59-extension*.31;
     for(const line of [stem,outer]) {
       line.setAttribute('x1',hx);
       line.setAttribute('y1',hy);
@@ -122,7 +122,7 @@ function tripodHeadPoint() {
   if(setup) return [110,68];
   const [x,,z]=reading.head;
   return [110+clamp((x-seatedHead[0])*.08,-16,16),
-    68-clamp((z-seatedHead[2])*.16,-19,19)];
+    68-clamp((z-seatedHead[2])*.23,-24,24)];
 }
 function footAt(index,point) {
   const [across,outward]=point.map((v,i)=>{
@@ -334,7 +334,8 @@ bind('legs',position=>{
     });
   } else {
     const original=game.lengths[index];
-    const change=((nextX-origin[0])*direction[0]+(nextY-origin[1])*direction[1])*.34;
+    const travel=(nextX-origin[0])*direction[0]+(nextY-origin[1])*direction[1];
+    const change=travel*(.38+Math.min(.52,Math.abs(travel)*.006));
     const min=game.nominal-limits.leg,max=game.nominal+limits.leg;
     update(()=>{game.lengths[index]=clamp(startLength+change,min,max);},()=>{game.lengths[index]=original;});
   }
@@ -419,7 +420,7 @@ function timeExpired(seconds=elapsedSeconds()) {
   $('score').textContent='';
   $('errors').textContent='';
   render();
-  $('result').showModal();
+  openResult();
   return true;
 }
 $('finish').onclick=()=>{
@@ -444,15 +445,21 @@ $('finish').onclick=()=>{
 水平の傾き ${reading.angle.toFixed(1)} 秒角（許容 ${limits.level} 秒角）
 経過時間 ${$('timer').textContent}`;
   render();
-  $('result').showModal();
+  openResult();
 };
+function openResult() {
+  const dialog=$('result');
+  dialog.showModal();
+  $('resultTitle').focus({preventScroll:true});
+  dialog.scrollTop=0;
+}
 $('showSetup').onclick=()=>{
   if(!review) return;
   $('result').close();
   $('showResult').focus();
 };
 $('showResult').onclick=()=>{
-  if(review) $('result').showModal();
+  if(review) openResult();
 };
 $('result').addEventListener('cancel',event=>event.preventDefault());
 $('retry').onclick=newRound;

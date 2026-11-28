@@ -187,7 +187,7 @@ export function circularBubbleOffset(tilt,placingFeet) {
   // Blend a sensitive center with travel reserved for large tilts.
   const radius=placingFeet
     ?42*Math.tanh(magnitude*8200/42)
-    :14*Math.tanh(magnitude/.003)+28*Math.tanh(magnitude/.42);
+    :14*Math.tanh(magnitude/.003)+28*Math.tanh(magnitude/.13);
   return tilt.map(value=>value*radius/magnitude);
 }
 

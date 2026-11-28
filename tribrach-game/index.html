@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111f2a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="整準台据付">
-<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=27"><link rel="icon" type="image/png" href="./icon-192.png?v=27"><link rel="apple-touch-icon" href="./icon-192.png?v=27"><link rel="stylesheet" href="./style.css?v=27">
+<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=28"><link rel="icon" type="image/png" href="./icon-192.png?v=28"><link rel="apple-touch-icon" href="./icon-192.png?v=28"><link rel="stylesheet" href="./style.css?v=28">
 </head>
 <body><main>
-<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.27</span></h1><button id="install" hidden>インストール</button></header>
+<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.28</span></h1><button id="install" hidden>インストール</button></header>
 <div class="board">
 <section class="panel instrument-panel"><div class="instrument">
 <svg viewBox="0 0 220 155" aria-label="据え付けの部材">
@@ -78,11 +78,11 @@
 </div>
 <footer><output id="timer" aria-label="経過時間">00:00</output><button id="start">据付開始</button><button id="lock" hidden>足先を踏み込む</button><button id="finish" hidden>据付完了</button><button id="showResult" hidden>結果を見る</button></footer>
 <dialog id="result">
-<h2 id="resultTitle">据付結果</h2><p id="score"></p><p id="errors"></p>
+<div class="result-heading"><h2 id="resultTitle" tabindex="-1">据付結果</h2><p id="score"></p></div><p id="errors"></p>
 <button type="button" id="showSetup" hidden>据付状態を見る</button>
 <section id="history" hidden aria-labelledby="historyHeading">
 <h3 id="historyHeading">戦績</h3><p id="historyNotice" hidden></p><div id="historyContent"></div>
 </section>
 <form method="dialog"><button id="retry" value="retry">もう一度</button></form>
 </dialog>
-</main><script type="module" src="./game.js?v=27"></script></body></html>
+</main><script type="module" src="./game.js?v=28"></script></body></html>
