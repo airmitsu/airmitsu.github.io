@@ -62,10 +62,11 @@ function solveLinear(matrix,values) {
 }
 
 function tripod(game) {
-  let pose=[...(game.pose ?? [0,0,1250,0,0,0])];
+  // The same geometry must converge from the same starting pose on every drag.
+  let pose=[0,0,1250,0,0,0];
   for(let step=0;step<18;step++) {
     const errors=residual(game,pose);
-    if(norm(errors)<1e-6) { game.pose=pose; return pose; }
+    if(norm(errors)<1e-6) return pose;
     const columns=pose.map((_,i)=>{
       const next=[...pose], delta=i<3?.001:.000001;
       next[i]+=delta;
@@ -164,22 +165,19 @@ export function createGame(rand=Math.random) {
 
 export function seatFeet(game,rand=Math.random) {
   const maxScrewTilt=Math.atan(4*limits.screw/(3*knobRadius))*648000/Math.PI;
-  const previousPose=game.pose;
   let fallback;
   const first=Math.floor(rand()*3);
   for(let attempt=0;attempt<12;attempt++) {
     const deep=(first+attempt)%3;
     game.settlement=axes.map((_,i)=>3*(i===deep?29+rand()*5:1+rand()*4));
-    game.pose=previousPose;
     const reading=measure(game);
     if(!reading || !reachableSetup(game)) continue;
     if(!fallback || reading.angle>fallback.reading.angle) {
-      fallback={depths:game.settlement,pose:game.pose,reading};
+      fallback={depths:game.settlement,reading};
     }
     if(reading.angle>maxScrewTilt+limits.level) return reading;
   }
   game.settlement=fallback?.depths ?? [0,0,0];
-  game.pose=fallback?.pose ?? previousPose;
   return fallback?.reading ?? measure(game);
 }
 

@@ -21,7 +21,7 @@ const footOrigins=[[110,18],[53,99],[167,99]];
 let round=0;
 let footPoints, started, plateView, lastPlate, plateMoved;
 const NS = 'http://www.w3.org/2000/svg';
-let game, reading, active, setup, finished, azimuth, leg, startTime;
+let game, reading, active, setup, finished, review, azimuth, leg, startTime;
 let bubbleTilt, bubbleVelocity, animation=0, lastFrame=0;
 const pointers = new Map();
 let installPrompt;
@@ -54,7 +54,7 @@ function newRound() {
   round++;
   for(const index of [1,2]) game.feet[index]=footAt(index,footPoints[index]);
   reading=measure(game);
-  setup=true; started=false; finished=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=0; leg=null;
+  setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=0; leg=null;
   stopBubble();
   pointers.clear();
   render();
@@ -76,10 +76,12 @@ function render() {
   $('start').hidden=started;
   $('lock').hidden=!started || !setup || finished;
   $('finish').hidden=!started || setup || finished;
-  visible('legContent',started && !finished && (setup || active.has(1)));
-  visible('screwContent',active.has(2));
-  visible('bubbleView',active.has(3));
-  visible('opticView',active.has(4));
+  $('showResult').hidden=!review;
+  $('showSetup').hidden=!review;
+  visible('legContent',review || (started && !finished && (setup || active.has(1))));
+  visible('screwContent',review || active.has(2));
+  visible('bubbleView',review || active.has(3));
+  visible('opticView',review || active.has(4));
   for(const button of plateButtons) {
     button.disabled=!started || setup || finished;
     button.setAttribute('aria-pressed',String(plateView===button.dataset.plate));
@@ -246,7 +248,12 @@ function bind(id,onStart,onMove) {
     if(index===null || [...pointers.values()].some(p=>p.id===id && p.index===index)) return;
     event.preventDefault();
     svg.setPointerCapture(event.pointerId);
-    pointers.set(event.pointerId,{id,index,position,setup});
+    const session={id,index,position,setup};
+    if(id==='legs' && !setup) {
+      session.origin=position;
+      session.startLength=game.lengths[index];
+    }
+    pointers.set(event.pointerId,session);
   });
   svg.addEventListener('pointermove',event=>{
     const session=pointers.get(event.pointerId);
@@ -281,7 +288,7 @@ bind('legs',position=>{
   leg=index;
   render();
   return index;
-},({index,position:[x,y]},[nextX,nextY])=>{
+},({index,position:[x,y],origin,startLength},[nextX,nextY])=>{
   if(!setup && !active.has(1)) return;
   const dx=nextX-x,dy=nextY-y;
   if(setup) {
@@ -297,9 +304,9 @@ bind('legs',position=>{
     });
   } else {
     const original=game.lengths[index];
-    const change=(dx*axes[index][0]+dy*axes[index][1])*.52;
+    const change=((nextX-origin[0])*axes[index][0]+(nextY-origin[1])*axes[index][1])*.52;
     const min=game.nominal-limits.leg,max=game.nominal+limits.leg;
-    update(()=>{game.lengths[index]=clamp(original+change,min,max);},()=>{game.lengths[index]=original;});
+    update(()=>{game.lengths[index]=clamp(startLength+change,min,max);},()=>{game.lengths[index]=original;});
   }
 });
 bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
@@ -390,6 +397,8 @@ $('finish').onclick=()=>{
   const seconds=elapsedSeconds();
   if(timeExpired(seconds)) return;
   endRound(seconds);
+  review=true;
+  plateView='upper';
   const base=score(reading);
   const {adjustment,total}=timedScore(base,seconds);
   const saved=history.add({score:total,seconds,centering:reading.centering,angle:reading.angle});
@@ -406,6 +415,14 @@ $('finish').onclick=()=>{
 経過時間 ${$('timer').textContent}`;
   render();
   $('result').showModal();
+};
+$('showSetup').onclick=()=>{
+  if(!review) return;
+  $('result').close();
+  $('showResult').focus();
+};
+$('showResult').onclick=()=>{
+  if(review) $('result').showModal();
 };
 $('result').addEventListener('cancel',event=>event.preventDefault());
 $('retry').onclick=newRound;
