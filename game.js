@@ -1,0 +1,464 @@
+import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, tightenPlate, score, timedScore, timeLimit } from './model.mjs?v=25';
+import { createHistory, summarize } from './history.mjs?v=25';
+
+const $ = id => document.getElementById(id);
+const history=createHistory({
+  getItem:key=>localStorage.getItem(key),
+  setItem:(key,value)=>localStorage.setItem(key,value)
+});
+const partButtons = [...document.querySelectorAll('[data-part]')];
+const plateButtons = [...document.querySelectorAll('[data-plate]')];
+const knobCenters = [[110,34],[55,115],[165,115]];
+const arrangements=[
+  [[110,18],[53,105],[167,105]],
+  [[110,18],[42,103],[178,103]],
+  [[110,18],[62,112],[158,112]],
+  [[110,18],[45,105],[162,110]],
+  [[110,18],[58,110],[175,105]]
+];
+const bounds=[[18,202],[18,137]];
+const footOrigins=[[110,18],[53,99],[167,99]];
+let round=0;
+let footPoints, seatedHead, started, plateView, lastPlate, plateMoved;
+const NS = 'http://www.w3.org/2000/svg';
+let game, reading, active, setup, finished, review, azimuth, leg, startTime;
+let bubbleTilt, bubbleVelocity, animation=0, lastFrame=0;
+const pointers = new Map();
+let installPrompt;
+
+function svgNode(parent,name,attrs) {
+  const node=document.createElementNS(NS,name);
+  for(const [key,val] of Object.entries(attrs)) node.setAttribute(key,val);
+  parent.append(node);
+  return node;
+}
+function translate(node,x,y) { node.setAttribute('transform',`translate(${x} ${y})`); }
+const feetNodes=axes.map((_,i)=>{
+  const stem=svgNode($('legs'),'line',{stroke:'#8fa2ad','stroke-width':6,'stroke-linecap':'round'});
+  const outer=svgNode($('legs'),'line',{stroke:'#3a515f','stroke-width':10,'stroke-linecap':'round'});
+  const foot=svgNode($('legs'),'g',{});
+  svgNode(foot,'circle',{r:18,class:'blue'});
+  const text=svgNode(foot,'text',{'text-anchor':'middle',y:4});
+  text.textContent=String(i+1);
+  return {stem,outer,foot,text};
+});
+knobCenters.forEach(([x,y],i)=>{
+  const group=svgNode($('knobs'),'g',{});
+  svgNode(group,'circle',{cx:x,cy:y,r:26,class:'blue'});
+  const label=svgNode(group,'text',{x,y:y+3,'text-anchor':'middle'});
+  label.textContent=String(i+1);
+});
+
+function newRound() {
+  game=createGame();
+  footPoints=arrangements[round % arrangements.length].map(point=>[...point]);
+  round++;
+  for(const index of [1,2]) game.feet[index]=footAt(index,footPoints[index]);
+  reading=measure(game);
+  setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=0; leg=null;
+  stopBubble();
+  pointers.clear();
+  render();
+  showTime();
+}
+function visible(id,on) { $(id).classList.toggle('off',!on); }
+function render() {
+  for(const button of partButtons) {
+    const id=+button.dataset.part;
+    const selected=id===6?Boolean(plateView):active.has(id);
+    const disabled=finished || !started || (setup && id!==3);
+    button.setAttribute('aria-pressed',String(selected));
+    button.setAttribute('aria-disabled',String(disabled));
+    if(button.tagName==='BUTTON') button.disabled=disabled;
+  }
+  for(const panel of document.querySelectorAll('[data-color]')) {
+    panel.classList.toggle('active',(panel.id==='platePanel'?plateView==='lower' && active.has(5):active.has(+panel.dataset.color)) || (started && setup && panel.dataset.color==='1'));
+  }
+  $('start').hidden=started;
+  $('lock').hidden=!started || !setup || finished;
+  $('finish').hidden=!started || setup || finished;
+  $('showResult').hidden=!review;
+  $('showSetup').hidden=!review;
+  visible('legContent',review || (started && !finished && (setup || active.has(1))));
+  visible('screwContent',review || active.has(2));
+  visible('bubbleView',review || active.has(3));
+  visible('opticView',review || active.has(4));
+  for(const button of plateButtons) {
+    button.disabled=!started || setup || finished;
+    button.setAttribute('aria-pressed',String(plateView===button.dataset.plate));
+  }
+  visible('tube',plateView==='upper');
+  visible('upper',plateView==='upper');
+  visible('slide',Boolean(plateView));
+  translate($('plate'),game.slide[0]*.6,game.slide[1]*.6);
+  $('upper').setAttribute('transform',`rotate(${azimuth*180/Math.PI} 110 77)`);
+  const [hx,hy]=tripodHeadPoint();
+  feetNodes.forEach(({stem,outer,foot,text},i)=>{
+    const [x,y]=legPoint(i);
+    translate(foot,x,y);
+    const extension=(game.lengths[i]-game.nominal)/limits.leg;
+    const joint=.65-extension*.2;
+    for(const line of [stem,outer]) {
+      line.setAttribute('x1',hx);
+      line.setAttribute('y1',hy);
+    }
+    stem.setAttribute('x2',x);
+    stem.setAttribute('y2',y);
+    outer.setAttribute('x2',hx+(x-hx)*joint);
+    outer.setAttribute('y2',hy+(y-hy)*joint);
+    outer.setAttribute('stroke',leg===i?'#156044':'#3a515f');
+    foot.firstChild.style.fill=setup && i===0?'#aab8c2':leg===i?'#8fd6ac':'';
+    text.textContent=setup?(i===0?'固定':'移動'):String(i+1);
+  });
+  translate($('bubble'),...circularBubbleOffset(reading.tilt,setup));
+  renderFlatBubble();
+  translate($('mark'),110+reading.projection[0]*450,77+reading.projection[1]*450);
+}
+function legPoint(i) {
+  return footPoints[i];
+}
+function tripodHeadPoint() {
+  if(setup) return [110,68];
+  const [x,,z]=reading.head;
+  return [110+clamp((x-seatedHead[0])*.08,-16,16),
+    68-clamp((z-seatedHead[2])*.16,-19,19)];
+}
+function footAt(index,point) {
+  const [across,outward]=point.map((v,i)=>{
+    const home=footOrigins[index][i];
+    return i===1?(v-home)*.82/55:(v-home)/Math.max(home-bounds[i][0],bounds[i][1]-home);
+  });
+  return initialFoot(index,across,outward);
+}
+function renderFlatBubble() {
+  const [x,y]=bubbleTilt;
+  const component=x*Math.cos(azimuth)+y*Math.sin(azimuth);
+  $('flatBubble').setAttribute('cx',110+clamp(component*25500,-25,25));
+}
+function stopBubble() {
+  if(animation) cancelAnimationFrame(animation);
+  animation=0;
+  lastFrame=0;
+  bubbleTilt=[...reading.tilt];
+  bubbleVelocity=[0,0];
+}
+function advanceBubble(now) {
+  const elapsed=lastFrame?Math.min((now-lastFrame)/1000,.05):1/60;
+  lastFrame=now;
+  const count=Math.max(1,Math.ceil(elapsed*240));
+  const dt=elapsed/count;
+  for(let step=0;step<count;step++) {
+    for(let i=0;i<2;i++) {
+      bubbleVelocity[i]+=(225*(reading.tilt[i]-bubbleTilt[i])-11*bubbleVelocity[i])*dt;
+      bubbleTilt[i]+=bubbleVelocity[i]*dt;
+    }
+  }
+  if(bubbleTilt.every((value,i)=>Math.abs(value-reading.tilt[i])<.000001 && Math.abs(bubbleVelocity[i])<.00001)) {
+    stopBubble();
+  } else {
+    animation=requestAnimationFrame(advanceBubble);
+  }
+  renderFlatBubble();
+}
+const excludes={
+  1:[2,5], 2:[1,3], 3:[2,4,5,6], 4:[3,6], 5:[1,3,6], 6:[3,4,5]
+};
+function activateTool(id) {
+  for(const other of excludes[id]) active.delete(other);
+  active.add(id);
+  if(!active.has(5)) finishPlateMove();
+  if(id===5 || id===6) {
+    plateView=id===5?'lower':'upper';
+    lastPlate=plateView;
+  } else if(!active.has(5) && !active.has(6)) {
+    plateView=null;
+  }
+}
+function selectPlate(view) {
+  activateTool(view==='lower'?5:6);
+}
+function finishPlateMove() {
+  if(!plateMoved) return;
+  plateMoved=false;
+  reading=tightenPlate(game);
+  stopBubble();
+}
+function closePlate() {
+  finishPlateMove();
+  plateView=null;
+  active.delete(5);
+  active.delete(6);
+}
+function toggle(id) {
+  pointers.clear();
+  if(id===6) {
+    if(plateView) closePlate();
+    else selectPlate(lastPlate ?? 'lower');
+  } else if(active.delete(id)) {
+    if(id===5) closePlate();
+  } else {
+    activateTool(id);
+  }
+  render();
+}
+partButtons.forEach(button=>{
+  const activate=()=>{
+    if(button.getAttribute('aria-disabled')==='true') return;
+    toggle(+button.dataset.part);
+  };
+  button.addEventListener('click',activate);
+  if(button.tagName!=='BUTTON') button.addEventListener('keydown',event=>{
+    if(event.key!=='Enter' && event.key!==' ') return;
+    event.preventDefault();
+    activate();
+  });
+});
+for(const panel of document.querySelectorAll('[data-color]')) {
+  const button=panel.querySelector('.panel-toggle');
+  if(!button) continue;
+  panel.addEventListener('click',event=>{
+    if(event.target.closest('button, svg') || button.disabled) return;
+    toggle(+button.dataset.part);
+  });
+}
+for(const button of plateButtons) {
+  button.addEventListener('click',()=>{
+    if(button.disabled) return;
+    pointers.clear();
+    const view=button.dataset.plate;
+    selectPlate(view);
+    render();
+  });
+}
+$('start').onclick=()=>{
+  started=true;
+  activateTool(3);
+  startTime=performance.now();
+  render();
+  showTime();
+};
+$('lock').onclick=()=>{
+  if(!started || !setup || finished || timeExpired()) return;
+  reading=seatFeet(game);
+  seatedHead=reading.head;
+  stopBubble();
+  setup=false;
+  pointers.clear();
+  render();
+};
+
+function point(event,svg) {
+  const local=new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  return [local.x,local.y];
+}
+function nearest(position,centers) {
+  const distances=centers.map(([x,y])=>Math.hypot(position[0]-x,position[1]-y));
+  return distances.indexOf(Math.min(...distances));
+}
+function bind(id,onStart,onMove) {
+  const svg=$(id);
+  svg.addEventListener('pointerdown',event=>{
+    if(!started || finished || event.button!==0 || timeExpired()) return;
+    const position=point(event,svg), index=onStart(position);
+    if(index===null || [...pointers.values()].some(p=>p.id===id && p.index===index)) return;
+    event.preventDefault();
+    svg.setPointerCapture(event.pointerId);
+    const session={id,index,position,setup};
+    if(id==='legs' && !setup) {
+      session.origin=position;
+      session.startLength=game.lengths[index];
+      const [hx,hy]=tripodHeadPoint();
+      const [fx,fy]=legPoint(index);
+      const length=Math.hypot(fx-hx,fy-hy);
+      session.direction=length?[(fx-hx)/length,(fy-hy)/length]:axes[index];
+    }
+    pointers.set(event.pointerId,session);
+  });
+  svg.addEventListener('pointermove',event=>{
+    const session=pointers.get(event.pointerId);
+    if(!session || session.id!==id || session.setup!==setup || finished || timeExpired()) return;
+    const position=point(event,svg);
+    onMove(session,position);
+    session.position=position;
+  });
+  for(const end of ['pointerup','pointercancel','lostpointercapture']) {
+    svg.addEventListener(end,event=>pointers.delete(event.pointerId));
+  }
+}
+function update(apply,revert,animate=false) {
+  apply();
+  const next=measure(game);
+  if(next) {
+    reading=next;
+    if(animate) {
+      if(!animation) animation=requestAnimationFrame(advanceBubble);
+    } else {
+      stopBubble();
+    }
+  } else revert();
+  render();
+}
+bind('legs',position=>{
+  if(!setup && !active.has(1)) return null;
+  const available=(setup?[1,2]:[0,1,2]).filter(i=>![...pointers.values()].some(p=>p.id==='legs' && p.index===i));
+  if(!available.length) return null;
+  const index=available[nearest(position,available.map(legPoint))];
+  if(setup && Math.hypot(position[0]-footPoints[index][0],position[1]-footPoints[index][1])>23) return null;
+  leg=index;
+  render();
+  return index;
+},({index,position:[x,y],origin,startLength,direction},[nextX,nextY])=>{
+  if(!setup && !active.has(1)) return;
+  const dx=nextX-x,dy=nextY-y;
+  if(setup) {
+    const before=footPoints[index];
+    const next=before.map((v,i)=>clamp(v+[dx,dy][i],...bounds[i]));
+    const previousFoot=game.feet[index];
+    update(()=>{
+      footPoints[index]=next;
+      game.feet[index]=footAt(index,next);
+    },()=>{
+      footPoints[index]=before;
+      game.feet[index]=previousFoot;
+    });
+  } else {
+    const original=game.lengths[index];
+    const change=((nextX-origin[0])*direction[0]+(nextY-origin[1])*direction[1])*.34;
+    const min=game.nominal-limits.leg,max=game.nominal+limits.leg;
+    update(()=>{game.lengths[index]=clamp(startLength+change,min,max);},()=>{game.lengths[index]=original;});
+  }
+});
+bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
+({index,position:[x,y]},[nextX,nextY])=>{
+  if(!active.has(2)) return;
+  const [cx,cy]=knobCenters[index];
+  if(Math.min(Math.hypot(x-cx,y-cy),Math.hypot(nextX-cx,nextY-cy))<5) return;
+  const raw=Math.atan2(nextY-cy,nextX-cx)-Math.atan2(y-cy,x-cx);
+  const angle=Math.atan2(Math.sin(raw),Math.cos(raw));
+  const original=game.screws[index];
+  update(()=>{game.screws[index]=clamp(original+angle*limits.pitch/(2*Math.PI),-limits.screw,limits.screw);},
+    ()=>{game.screws[index]=original;},true);
+});
+bind('slide',()=>plateView?0:null,({position:[x,y]},[nextX,nextY])=>{
+  if(plateView==='upper') {
+    const cx=110+game.slide[0]*.6,cy=77+game.slide[1]*.6;
+    const nearCenter=Math.min(Math.hypot(x-cx,y-cy),Math.hypot(nextX-cx,nextY-cy))<8;
+    const delta=nearCenter?(nextX-x)/38:Math.atan2(nextY-cy,nextX-cx)-Math.atan2(y-cy,x-cx);
+    azimuth=Math.atan2(Math.sin(azimuth+delta),Math.cos(azimuth+delta));
+    render();
+    return;
+  }
+  if(plateView!=='lower' || !active.has(5)) return;
+  const original=game.slide;
+  const next=[original[0]+(nextX-x)/.6,original[1]+(nextY-y)/.6];
+  const scale=Math.min(1,limits.slide/(Math.hypot(...next)||1));
+  const position=next.map(value=>value*scale);
+  if(Math.hypot(position[0]-original[0],position[1]-original[1])<1e-6) return;
+  update(()=>{game.slide=position;},()=>{game.slide=original;});
+  if(game.slide===position) plateMoved=true;
+});
+
+function elapsedSeconds() {
+  return started?Math.floor((performance.now()-startTime)/1000):0;
+}
+function showTime(seconds=elapsedSeconds()) {
+  const elapsed=Math.min(timeLimit,seconds);
+  $('timer').textContent=formatTime(elapsed);
+}
+function formatTime(seconds) {
+  return [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+}
+function renderHistory() {
+  const stats=summarize(history.records);
+  const target=$('historyContent');
+  if(!stats) {
+    target.textContent='記録はまだありません。';
+    return;
+  }
+  const metrics=[
+    ['点数','score',n=>`${n} 点`,false],
+    ['時間','seconds',formatTime,true],
+    ['求心のずれ','centering',n=>`${n.toFixed(1)} mm`,true],
+    ['水平の傾き','angle',n=>`${n.toFixed(1)} 秒角`,true]
+  ];
+  const extremes=metrics.map(([label,field,format,smallerIsBetter])=>{
+    const [min,max]=stats.extrema[field];
+    return `<tr><th scope="row">${label}</th><td>${format(smallerIsBetter?min:max)}</td><td>${format(smallerIsBetter?max:min)}</td></tr>`;
+  });
+  const rounds=stats.recent.map((record,index)=>`<tr><th scope="row">${index===0?'最新':index+1}</th><td>${record.score}</td><td>${formatTime(record.seconds)}</td><td>${record.centering.toFixed(1)}</td><td>${record.angle.toFixed(1)}</td></tr>`);
+  target.innerHTML=`<h3>直近 ${stats.recent.length} 回</h3>
+    <p>平均 ${stats.average.toFixed(1)} 点　最新の偏差値 ${stats.latestDeviation.toFixed(1)}</p>
+    <table><thead><tr><th scope="col">順</th><th scope="col">点数</th><th scope="col">時間</th><th scope="col">求心 mm</th><th scope="col">水平 秒角</th></tr></thead><tbody>${rounds.join('')}</tbody></table>
+    <h3>全記録（${history.records.length} 回）</h3>
+    <table><thead><tr><th scope="col">項目</th><th scope="col">最高</th><th scope="col">最低</th></tr></thead><tbody>${extremes.join('')}</tbody></table>`;
+}
+function endRound(seconds) {
+  showTime(seconds);
+  finished=true;
+  active.clear();
+  closePlate();
+  pointers.clear();
+  stopBubble();
+}
+function timeExpired(seconds=elapsedSeconds()) {
+  if(seconds<timeLimit) return false;
+  endRound(timeLimit);
+  $('resultTitle').textContent='時間切れ';
+  $('history').hidden=true;
+  $('score').textContent='';
+  $('errors').textContent='';
+  render();
+  $('result').showModal();
+  return true;
+}
+$('finish').onclick=()=>{
+  if(!started || setup || finished) return;
+  const seconds=elapsedSeconds();
+  if(timeExpired(seconds)) return;
+  endRound(seconds);
+  review=true;
+  plateView='upper';
+  const base=score(reading);
+  const {adjustment,total}=timedScore(base,seconds);
+  const saved=history.add({score:total,seconds,centering:reading.centering,angle:reading.angle});
+  $('historyNotice').hidden=saved;
+  $('historyNotice').textContent=saved?'':'このブラウザでは戦績を保存できません。ページを閉じるまで表示します。';
+  renderHistory();
+  const signed=adjustment>0?`+${adjustment}`:String(adjustment);
+  $('resultTitle').textContent='据付結果';
+  $('history').hidden=false;
+  $('score').textContent=`${total} 点`;
+  $('errors').textContent=`据付 ${base} 点　時間 ${signed} 点
+求心のずれ ${reading.centering.toFixed(1)} mm
+水平の傾き ${reading.angle.toFixed(1)} 秒角（許容 ${limits.level} 秒角）
+経過時間 ${$('timer').textContent}`;
+  render();
+  $('result').showModal();
+};
+$('showSetup').onclick=()=>{
+  if(!review) return;
+  $('result').close();
+  $('showResult').focus();
+};
+$('showResult').onclick=()=>{
+  if(review) $('result').showModal();
+};
+$('result').addEventListener('cancel',event=>event.preventDefault());
+$('retry').onclick=newRound;
+window.addEventListener('beforeinstallprompt',event=>{
+  event.preventDefault();installPrompt=event;$('install').hidden=false;
+});
+$('install').onclick=async()=>{
+  if(!installPrompt) return;
+  await installPrompt.prompt();
+  installPrompt=null;$('install').hidden=true;
+};
+window.addEventListener('appinstalled',()=>{$('install').hidden=true;});
+if('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(console.error);
+renderHistory();
+newRound();
+function tick() {
+  if(started && !finished && !timeExpired()) showTime();
+}
+setInterval(tick,250);
+document.addEventListener('visibilitychange',tick);
