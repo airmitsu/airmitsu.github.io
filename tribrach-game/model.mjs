@@ -102,7 +102,7 @@ export function measure(game) {
   const ray=subtract(target,optic), depth=dot(ray,downward);
   const tilt=basis.slice(0,2).map(v=>dot(v,worldUp));
   return {
-    hit, angle: Math.atan2(Math.hypot(...tilt),dot(basis[2],worldUp))*648000/Math.PI,
+    head:pose.slice(0,3), hit, angle: Math.atan2(Math.hypot(...tilt),dot(basis[2],worldUp))*648000/Math.PI,
     tilt, projection: basis.slice(0,2).map(v=>dot(ray,v)/depth),
     centering: norm(subtract(target,hit))
   };

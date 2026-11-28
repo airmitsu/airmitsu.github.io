@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, tightenPlate, score, timedScore, timeLimit } from './model.mjs';
-import { createHistory, summarize } from './history.mjs';
+import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, tightenPlate, score, timedScore, timeLimit } from './model.mjs?v=25';
+import { createHistory, summarize } from './history.mjs?v=25';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -19,7 +19,7 @@ const arrangements=[
 const bounds=[[18,202],[18,137]];
 const footOrigins=[[110,18],[53,99],[167,99]];
 let round=0;
-let footPoints, started, plateView, lastPlate, plateMoved;
+let footPoints, seatedHead, started, plateView, lastPlate, plateMoved;
 const NS = 'http://www.w3.org/2000/svg';
 let game, reading, active, setup, finished, review, azimuth, leg, startTime;
 let bubbleTilt, bubbleVelocity, animation=0, lastFrame=0;
@@ -34,12 +34,13 @@ function svgNode(parent,name,attrs) {
 }
 function translate(node,x,y) { node.setAttribute('transform',`translate(${x} ${y})`); }
 const feetNodes=axes.map((_,i)=>{
-  const stem=svgNode($('legs'),'line',{x1:110,y1:77,stroke:'#3a515f','stroke-width':10,'stroke-linecap':'round'});
+  const stem=svgNode($('legs'),'line',{stroke:'#8fa2ad','stroke-width':6,'stroke-linecap':'round'});
+  const outer=svgNode($('legs'),'line',{stroke:'#3a515f','stroke-width':10,'stroke-linecap':'round'});
   const foot=svgNode($('legs'),'g',{});
   svgNode(foot,'circle',{r:18,class:'blue'});
   const text=svgNode(foot,'text',{'text-anchor':'middle',y:4});
   text.textContent=String(i+1);
-  return {stem,foot,text};
+  return {stem,outer,foot,text};
 });
 knobCenters.forEach(([x,y],i)=>{
   const group=svgNode($('knobs'),'g',{});
@@ -91,12 +92,21 @@ function render() {
   visible('slide',Boolean(plateView));
   translate($('plate'),game.slide[0]*.6,game.slide[1]*.6);
   $('upper').setAttribute('transform',`rotate(${azimuth*180/Math.PI} 110 77)`);
-  feetNodes.forEach(({stem,foot,text},i)=>{
-    const point=legPoint(i);
-    translate(foot,...point);
-    stem.setAttribute('y1',setup?68:77);
-    stem.setAttribute('x2',point[0]);
-    stem.setAttribute('y2',point[1]);
+  const [hx,hy]=tripodHeadPoint();
+  feetNodes.forEach(({stem,outer,foot,text},i)=>{
+    const [x,y]=legPoint(i);
+    translate(foot,x,y);
+    const extension=(game.lengths[i]-game.nominal)/limits.leg;
+    const joint=.65-extension*.2;
+    for(const line of [stem,outer]) {
+      line.setAttribute('x1',hx);
+      line.setAttribute('y1',hy);
+    }
+    stem.setAttribute('x2',x);
+    stem.setAttribute('y2',y);
+    outer.setAttribute('x2',hx+(x-hx)*joint);
+    outer.setAttribute('y2',hy+(y-hy)*joint);
+    outer.setAttribute('stroke',leg===i?'#156044':'#3a515f');
     foot.firstChild.style.fill=setup && i===0?'#aab8c2':leg===i?'#8fd6ac':'';
     text.textContent=setup?(i===0?'固定':'移動'):String(i+1);
   });
@@ -105,9 +115,13 @@ function render() {
   translate($('mark'),110+reading.projection[0]*450,77+reading.projection[1]*450);
 }
 function legPoint(i) {
-  if(setup) return footPoints[i];
-  const radius=54+(game.lengths[i]-game.nominal)*10.6/limits.leg;
-  return [110+axes[i][0]*radius,77+axes[i][1]*radius];
+  return footPoints[i];
+}
+function tripodHeadPoint() {
+  if(setup) return [110,68];
+  const [x,,z]=reading.head;
+  return [110+clamp((x-seatedHead[0])*.08,-16,16),
+    68-clamp((z-seatedHead[2])*.16,-19,19)];
 }
 function footAt(index,point) {
   const [across,outward]=point.map((v,i)=>{
@@ -226,6 +240,7 @@ $('start').onclick=()=>{
 $('lock').onclick=()=>{
   if(!started || !setup || finished || timeExpired()) return;
   reading=seatFeet(game);
+  seatedHead=reading.head;
   stopBubble();
   setup=false;
   pointers.clear();
@@ -252,6 +267,10 @@ function bind(id,onStart,onMove) {
     if(id==='legs' && !setup) {
       session.origin=position;
       session.startLength=game.lengths[index];
+      const [hx,hy]=tripodHeadPoint();
+      const [fx,fy]=legPoint(index);
+      const length=Math.hypot(fx-hx,fy-hy);
+      session.direction=length?[(fx-hx)/length,(fy-hy)/length]:axes[index];
     }
     pointers.set(event.pointerId,session);
   });
@@ -288,7 +307,7 @@ bind('legs',position=>{
   leg=index;
   render();
   return index;
-},({index,position:[x,y],origin,startLength},[nextX,nextY])=>{
+},({index,position:[x,y],origin,startLength,direction},[nextX,nextY])=>{
   if(!setup && !active.has(1)) return;
   const dx=nextX-x,dy=nextY-y;
   if(setup) {
@@ -304,7 +323,7 @@ bind('legs',position=>{
     });
   } else {
     const original=game.lengths[index];
-    const change=((nextX-origin[0])*axes[index][0]+(nextY-origin[1])*axes[index][1])*.52;
+    const change=((nextX-origin[0])*direction[0]+(nextY-origin[1])*direction[1])*.34;
     const min=game.nominal-limits.leg,max=game.nominal+limits.leg;
     update(()=>{game.lengths[index]=clamp(startLength+change,min,max);},()=>{game.lengths[index]=original;});
   }
@@ -435,7 +454,7 @@ $('install').onclick=async()=>{
   installPrompt=null;$('install').hidden=true;
 };
 window.addEventListener('appinstalled',()=>{$('install').hidden=true;});
-if('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js').catch(console.error);
+if('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(console.error);
 renderHistory();
 newRound();
 function tick() {

@@ -1,18 +1,48 @@
-const cacheName = 'tribrach-v23';
-const assets = ['./','./index.html','./style.css','./game.js','./model.mjs','./history.mjs','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const scope = new URL(self.registration.scope);
+const version = '25';
+const cachePrefix = `tribrach-${scope.pathname}-`;
+const cacheName = `${cachePrefix}v${version}`;
+const home = new URL('./',scope).href;
+const index = new URL('./index.html',scope).href;
+const assetUrls = [
+  'style.css','game.js','model.mjs','history.mjs',
+  'manifest.webmanifest','icon-192.png','icon-512.png'
+].map(file=>new URL(file,scope).href);
+const releaseUrls=[home,index,...assetUrls.map(url=>`${url}?v=${version}`)];
+
 self.addEventListener('install',event=>{
-  event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting()));
+  const requests=releaseUrls.map(url=>new Request(url,{cache:'reload'}));
+  event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(requests)).then(()=>self.skipWaiting()));
 });
+
 self.addEventListener('activate',event=>{
-  event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('tribrach-') && key!==cacheName)
+  event.waitUntil(caches.keys().then(keys=>Promise.all(keys
+    .filter(key=>key.startsWith(cachePrefix) && key!==cacheName)
     .map(key=>caches.delete(key)))).then(()=>self.clients.claim()));
 });
+
+async function networkFirst(request,fallbackUrl) {
+  let response;
+  try {
+    response=await fetch(request,{cache:'no-cache'});
+    if(response.ok || response.status<500) return response;
+  } catch {
+    // Continue with the installed release when offline.
+  }
+  const cache=await caches.open(cacheName);
+  return await cache.match(request) ?? await cache.match(fallbackUrl) ?? response ?? Response.error();
+}
+
 self.addEventListener('fetch',event=>{
-  const url=new URL(event.request.url);
-  if(event.request.method!=='GET' || url.origin!==location.origin) return;
-  if(event.request.mode==='navigate') {
-    event.respondWith(fetch(event.request).catch(()=>caches.match('./index.html')));
+  const request=event.request;
+  if(request.method!=='GET') return;
+  const url=new URL(request.url);
+  url.search='';
+  if(request.mode==='navigate' && (url.href===home || url.href===index)) {
+    event.respondWith(networkFirst(request,index));
     return;
   }
-  event.respondWith(caches.open(cacheName).then(cache=>cache.match(event.request)).then(cached=>cached || fetch(event.request)));
+  if(assetUrls.includes(url.href)) {
+    event.respondWith(networkFirst(request,`${url.href}?v=${version}`));
+  }
 });

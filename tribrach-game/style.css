@@ -38,3 +38,5 @@ button{font:700 14px system-ui;min-height:44px;border:1px solid #a6b7c2;border-r
 #historyContent table{width:100%;border-collapse:collapse;text-align:right}
 #historyContent th,#historyContent td{padding:5px 4px;border-bottom:1px solid var(--line)}
 #historyContent th:first-child{text-align:left}
+
+#releaseVersion{display:inline-block;font-size:.65em;font-weight:600;white-space:nowrap}
