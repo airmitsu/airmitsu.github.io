@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, tightenPlate, score, timedScore, timeLimit } from './model.mjs?v=25';
-import { createHistory, summarize } from './history.mjs?v=25';
+import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, tightenPlate, score, timedScore, timeLimit } from './model.mjs?v=27';
+import { createHistory, summarize } from './history.mjs?v=27';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -10,18 +10,18 @@ const partButtons = [...document.querySelectorAll('[data-part]')];
 const plateButtons = [...document.querySelectorAll('[data-plate]')];
 const knobCenters = [[110,34],[55,115],[165,115]];
 const arrangements=[
-  [[110,18],[53,105],[167,105]],
-  [[110,18],[42,103],[178,103]],
-  [[110,18],[62,112],[158,112]],
-  [[110,18],[45,105],[162,110]],
-  [[110,18],[58,110],[175,105]]
+  [[110,18],[167,105],[53,105]],
+  [[110,18],[178,103],[42,103]],
+  [[110,18],[158,112],[62,112]],
+  [[110,18],[162,110],[45,105]],
+  [[110,18],[175,105],[58,110]]
 ];
 const bounds=[[18,202],[18,137]];
-const footOrigins=[[110,18],[53,99],[167,99]];
+const footOrigins=[[110,18],[167,99],[53,99]];
 let round=0;
 let footPoints, seatedHead, started, plateView, lastPlate, plateMoved;
 const NS = 'http://www.w3.org/2000/svg';
-let game, reading, active, setup, finished, review, azimuth, leg, startTime;
+let game, reading, active, setup, finished, review, azimuth, startTime;
 let bubbleTilt, bubbleVelocity, animation=0, lastFrame=0;
 const pointers = new Map();
 let installPrompt;
@@ -55,7 +55,7 @@ function newRound() {
   round++;
   for(const index of [1,2]) game.feet[index]=footAt(index,footPoints[index]);
   reading=measure(game);
-  setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=0; leg=null;
+  setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=0;
   stopBubble();
   pointers.clear();
   render();
@@ -106,8 +106,9 @@ function render() {
     stem.setAttribute('y2',y);
     outer.setAttribute('x2',hx+(x-hx)*joint);
     outer.setAttribute('y2',hy+(y-hy)*joint);
-    outer.setAttribute('stroke',leg===i?'#156044':'#3a515f');
-    foot.firstChild.style.fill=setup && i===0?'#aab8c2':leg===i?'#8fd6ac':'';
+    const held=[...pointers.values()].some(pointer=>pointer.id==='legs' && pointer.index===i);
+    outer.setAttribute('stroke',held?'#156044':'#3a515f');
+    foot.firstChild.style.fill=setup && i===0?'#aab8c2':held?'#8fd6ac':'';
     text.textContent=setup?(i===0?'固定':'移動'):String(i+1);
   });
   translate($('bubble'),...circularBubbleOffset(reading.tilt,setup));
@@ -190,7 +191,7 @@ function closePlate() {
   active.delete(6);
 }
 function toggle(id) {
-  pointers.clear();
+  if(pointers.size) return;
   if(id===6) {
     if(plateView) closePlate();
     else selectPlate(lastPlate ?? 'lower');
@@ -223,8 +224,7 @@ for(const panel of document.querySelectorAll('[data-color]')) {
 }
 for(const button of plateButtons) {
   button.addEventListener('click',()=>{
-    if(button.disabled) return;
-    pointers.clear();
+    if(button.disabled || pointers.size) return;
     const view=button.dataset.plate;
     selectPlate(view);
     render();
@@ -255,6 +255,16 @@ function nearest(position,centers) {
   const distances=centers.map(([x,y])=>Math.hypot(position[0]-x,position[1]-y));
   return distances.indexOf(Math.min(...distances));
 }
+function closestLeg([px,py]) {
+  const [hx,hy]=tripodHeadPoint();
+  const distances=footPoints.map(([fx,fy])=>{
+    const dx=fx-hx,dy=fy-hy;
+    const t=clamp(((px-hx)*dx+(py-hy)*dy)/(dx*dx+dy*dy||1),0,1);
+    return Math.hypot(px-hx-t*dx,py-hy-t*dy);
+  });
+  const distance=Math.min(...distances);
+  return distance<=19?distances.indexOf(distance):null;
+}
 function bind(id,onStart,onMove) {
   const svg=$(id);
   svg.addEventListener('pointerdown',event=>{
@@ -273,6 +283,7 @@ function bind(id,onStart,onMove) {
       session.direction=length?[(fx-hx)/length,(fy-hy)/length]:axes[index];
     }
     pointers.set(event.pointerId,session);
+    if(id==='legs') render();
   });
   svg.addEventListener('pointermove',event=>{
     const session=pointers.get(event.pointerId);
@@ -282,7 +293,9 @@ function bind(id,onStart,onMove) {
     session.position=position;
   });
   for(const end of ['pointerup','pointercancel','lostpointercapture']) {
-    svg.addEventListener(end,event=>pointers.delete(event.pointerId));
+    svg.addEventListener(end,event=>{
+      if(pointers.delete(event.pointerId) && id==='legs') render();
+    });
   }
 }
 function update(apply,revert,animate=false) {
@@ -300,13 +313,11 @@ function update(apply,revert,animate=false) {
 }
 bind('legs',position=>{
   if(!setup && !active.has(1)) return null;
-  const available=(setup?[1,2]:[0,1,2]).filter(i=>![...pointers.values()].some(p=>p.id==='legs' && p.index===i));
+  if(!setup) return closestLeg(position);
+  const available=[1,2].filter(i=>![...pointers.values()].some(p=>p.id==='legs' && p.index===i));
   if(!available.length) return null;
   const index=available[nearest(position,available.map(legPoint))];
-  if(setup && Math.hypot(position[0]-footPoints[index][0],position[1]-footPoints[index][1])>23) return null;
-  leg=index;
-  render();
-  return index;
+  return Math.hypot(position[0]-footPoints[index][0],position[1]-footPoints[index][1])<=23?index:null;
 },({index,position:[x,y],origin,startLength,direction},[nextX,nextY])=>{
   if(!setup && !active.has(1)) return;
   const dx=nextX-x,dy=nextY-y;
