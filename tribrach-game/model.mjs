@@ -169,7 +169,7 @@ export function seatFeet(game,rand=Math.random) {
   const first=Math.floor(rand()*3);
   for(let attempt=0;attempt<12;attempt++) {
     const deep=(first+attempt)%3;
-    game.settlement=axes.map((_,i)=>3*(i===deep?29+rand()*5:1+rand()*4));
+    game.settlement=axes.map((_,i)=>1.5*(i===deep?29+rand()*5:1+rand()*4));
     const reading=measure(game);
     if(!reading || !reachableSetup(game)) continue;
     if(!fallback || reading.angle>fallback.reading.angle) {
