@@ -1,4 +1,4 @@
-import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, tightenPlate, score, timedScore, timeLimit } from './model.mjs';
+import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, tightenPlate, score, timedScore, timeLimit } from './model.mjs';
 import { createHistory, summarize } from './history.mjs';
 
 const $ = id => document.getElementById(id);
@@ -98,11 +98,7 @@ function render() {
     foot.firstChild.style.fill=setup && i===0?'#aab8c2':leg===i?'#8fd6ac':'';
     text.textContent=setup?(i===0?'固定':'移動'):String(i+1);
   });
-  const bubbleSensitivity=setup?8200:4900;
-  const offset=reading.tilt.map(value=>value*bubbleSensitivity);
-  const distance=Math.hypot(...offset);
-  const bubbleScale=distance===0?1:setup?42*Math.tanh(distance/42)/distance:Math.min(1,42/distance);
-  translate($('bubble'),offset[0]*bubbleScale,offset[1]*bubbleScale);
+  translate($('bubble'),...circularBubbleOffset(reading.tilt,setup));
   renderFlatBubble();
   translate($('mark'),110+reading.projection[0]*450,77+reading.projection[1]*450);
 }

@@ -183,6 +183,16 @@ export function seatFeet(game,rand=Math.random) {
   return fallback?.reading ?? measure(game);
 }
 
+export function circularBubbleOffset(tilt,placingFeet) {
+  const magnitude=Math.hypot(...tilt);
+  if(magnitude===0) return [0,0];
+  // Blend a sensitive center with travel reserved for large tilts.
+  const radius=placingFeet
+    ?42*Math.tanh(magnitude*8200/42)
+    :14*Math.tanh(magnitude/.003)+28*Math.tanh(magnitude/.42);
+  return tilt.map(value=>value*radius/magnitude);
+}
+
 export function tightenPlate(game,rand=Math.random) {
   const direction=rand()*2*Math.PI;
   const magnitude=Math.tan((25+rand()*50)*Math.PI/648000);

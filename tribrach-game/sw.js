@@ -1,4 +1,4 @@
-const cacheName = 'tribrach-v20';
+const cacheName = 'tribrach-v21';
 const assets = ['./','./index.html','./style.css','./game.js','./model.mjs','./history.mjs','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting()));
