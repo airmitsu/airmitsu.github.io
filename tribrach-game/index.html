@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111f2a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="整準台据付">
-<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=45"><link rel="icon" type="image/png" href="./icon-192.png?v=45"><link rel="apple-touch-icon" href="./icon-192.png?v=45"><link rel="stylesheet" href="./style.css?v=45">
+<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=47"><link rel="icon" type="image/png" href="./icon-192.png?v=47"><link rel="apple-touch-icon" href="./icon-192.png?v=47"><link rel="stylesheet" href="./style.css?v=47">
 </head>
 <body><main>
-<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.45</span></h1><button id="install" hidden>インストール</button></header>
+<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.47</span></h1><button id="install" hidden>インストール</button></header>
 <div class="board">
 <section class="panel instrument-panel"><div class="instrument">
 <svg viewBox="0 0 220 155" aria-label="据え付けの部材">
@@ -87,10 +87,9 @@
 <circle r="14" fill="#e2e0d9" stroke="#827f79" stroke-width="1"/>
 <path d="M-9 0h18M0-9v18" stroke="#b85c4d" stroke-width="2.4" transform="rotate(-19)"/>
 </g></g>
-<g fill="none" stroke="#202020"><circle cx="110" cy="77" r="12" stroke-width="1.5"/><circle cx="110" cy="77" r="4" stroke-width=".7"/></g>
+<g fill="none" stroke="#202020"><circle cx="110" cy="77" r="12" stroke-width="1.5"/><polygon id="centeringBoundary" stroke-width=".7"/></g>
 </svg></section>
 </div>
-<p id="footPlacementStatus" role="status" hidden>この足先の位置では据付範囲を超えます。足先を動かして鋲を中心に近づけてください。</p>
 <footer><output id="timer" aria-label="経過時間">00:00</output><button id="start">据付開始</button><button id="finish" hidden>据付完了</button><button id="showResult" hidden>結果を見る</button></footer>
 <dialog id="result">
 <div class="result-heading"><h2 id="resultTitle" tabindex="-1">据付結果</h2><p id="score"></p></div><p id="errors"></p>
@@ -100,4 +99,4 @@
 </section>
 <form method="dialog"><button id="retry" value="retry">もう一度</button></form>
 </dialog>
-</main><script type="module" src="./game.js?v=45"></script></body></html>
+</main><script type="module" src="./game.js?v=47"></script></body></html>

@@ -26,6 +26,11 @@ const radiansPerArcsecond = Math.PI/648000;
 const plateVialArcsecondsPerDivision = 30;
 const plateVialDivision = 20; // SVG units between the two center lines.
 const plummetFieldDegrees = 5;
+const centeringLimitMm = 2.5;
+const centeringCircle = Array.from({length:32},(_,index)=>{
+  const angle=index*2*Math.PI/32;
+  return [Math.cos(angle),Math.sin(angle)];
+});
 // Touch gearing for precision. The simulated screw advances by limits.pitch mm per turn.
 const screwDegreesPerScreenPixel = .036;
 const initialScrewError = 1.5;
@@ -112,13 +117,23 @@ export function measure(game) {
   const groundNormal=[-game.slope[0],-game.slope[1],1];
   const hit=add(optic,scale(downward,-dot(groundNormal,optic)/dot(groundNormal,downward)));
   const target=[...game.mark,height(game,...game.mark)];
-  const ray=subtract(target,optic), depth=dot(ray,downward);
-  const tilt=basis.slice(0,2).map(v=>dot(v,worldUp));
+  const view=basis.slice(0,2);
+  const project=point=>{
+    const ray=subtract(point,optic);
+    const depth=dot(ray,downward);
+    return view.map(axis=>dot(ray,axis)/depth);
+  };
+  const groundX=scale(unit([1,0,game.slope[0]]),centeringLimitMm);
+  const groundY=scale(unit(cross(groundNormal,groundX)),centeringLimitMm);
+  const centeringBoundary=centeringCircle.map(([cosine,sine])=>
+    project(add(hit,add(scale(groundX,cosine),scale(groundY,sine))))
+  );
+  const tilt=view.map(v=>dot(v,worldUp));
   return {
     hinges:axes.map(axis=>add(pose.slice(0,3),transform(base,scale(axis,hingeRadius)))),
     tripodAngle: Math.atan2(Math.hypot(...base[2].slice(0,2)),base[2][2])/radiansPerArcsecond,
     hit, angle: Math.atan2(Math.hypot(...tilt),dot(basis[2],worldUp))*648000/Math.PI,
-    tilt, projection: basis.slice(0,2).map(v=>dot(ray,v)/depth),
+    tilt, projection:project(target), centeringBoundary,
     centering: norm(subtract(target,hit))
   };
 }
@@ -139,8 +154,6 @@ export function levelLegLengths(game) {
     const [x,y]=game.feet[i];
     return add(sum,scale(t,2*(t[0]*x+t[1]*y)/3));
   },[0,0,nominalHeadHeight]);
-  const slide=subtract([...game.mark,nominalHeadHeight],center);
-  if(norm(slide)>limits.slide-1) return null;
   let lower=-Infinity, upper=Infinity;
   const shortest=game.nominal-limits.leg+1;
   const longest=game.nominal+limits.leg-1;
@@ -187,19 +200,22 @@ export function createGame(rand=Math.random) {
 
 export function seatFeet(game,rand=Math.random) {
   const maxScrewTilt=Math.atan(4*limits.screw/(3*knobRadius))*648000/Math.PI;
+  const originalDepths=game.settlement;
   let fallback;
   const first=Math.floor(rand()*3);
   for(let attempt=0;attempt<12;attempt++) {
     const deep=(first+attempt)%3;
     game.settlement=axes.map((_,i)=>1.5*(i===deep?29+rand()*5:1+rand()*4));
     const reading=measure(game);
-    if(!reading || !levelLegLengths(game)) continue;
-    if(!fallback || reading.tripodAngle>fallback.reading.tripodAngle) {
-      fallback={depths:game.settlement,reading};
+    if(!reading) continue;
+    const canLevelHead=Boolean(levelLegLengths(game));
+    if(!fallback || (canLevelHead && !fallback.canLevelHead) ||
+      (canLevelHead===fallback.canLevelHead && reading.tripodAngle>fallback.reading.tripodAngle)) {
+      fallback={depths:game.settlement,reading,canLevelHead};
     }
-    if(reading.tripodAngle>maxScrewTilt+limits.level) return reading;
+    if(canLevelHead && reading.tripodAngle>maxScrewTilt+limits.level) return reading;
   }
-  game.settlement=fallback?.depths ?? [0,0,0];
+  game.settlement=fallback?.depths ?? originalDepths;
   return fallback?.reading ?? measure(game);
 }
 
@@ -226,6 +242,10 @@ export function screwHeightChange(from,to,center,screenScale) {
   const radius=Math.hypot(x,y);
   if(radius===0) return 0;
   const pixels=(x*dy-y*dx)*screenScale/radius;
+  return screwHeightFromTravel(pixels);
+}
+
+export function screwHeightFromTravel(pixels) {
   const turns=pixels*screwDegreesPerScreenPixel/360;
   return turns*limits.pitch;
 }
@@ -237,17 +257,20 @@ export function tightenPlate(game,rand=Math.random) {
   return measure(game);
 }
 
-export const innerAngle=10/450;
 const plummetFieldRadius=67; // SVG radius of the optical field.
 export const plummetScale=plummetFieldRadius/Math.tan(plummetFieldDegrees*Math.PI/360);
 export function horizontalScore(angle) {
   return 50*clamp((limits.level-angle)/(limits.level-limits.levelTarget),0,1);
 }
 
+export function centeringScore(distanceMm) {
+  const fraction=distanceMm/centeringLimitMm;
+  return 50*Math.max(0,1-fraction**2);
+}
+
 export function score(reading) {
-  const offCenter=Math.hypot(...reading.projection)/innerAngle;
-  if(offCenter>1) return 0;
-  return Math.round(50*(1-offCenter)+horizontalScore(reading.angle));
+  if(reading.centering>=centeringLimitMm) return 0;
+  return Math.round(centeringScore(reading.centering)+horizontalScore(reading.angle));
 }
 
 export const timeLimit = 120;

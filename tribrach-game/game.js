@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, horizontalScore, score, timedScore, timeLimit } from './model.mjs?v=45';
-import { createHistory, summarize } from './history.mjs?v=45';
+import { axes, clamp, limits, measure, createGame, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, screwHeightFromTravel, tightenPlate, plummetScale, centeringScore, horizontalScore, score, timedScore, timeLimit } from './model.mjs?v=47';
+import { createHistory, summarize } from './history.mjs?v=47';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -20,6 +20,8 @@ const footOffsets=[
 const bounds=[[18,202],[18,137]];
 const planOrigin=[110,72];
 const planScale=[.14,.115];
+const plateScale=.6;
+const lowerSlideGain=.25;
 let round=0;
 let footPoints, started, plateView, lastPlate, plateMoved;
 const NS = 'http://www.w3.org/2000/svg';
@@ -29,7 +31,7 @@ const pointers = new Map();
 const bubbleHolds = new Set();
 let installPrompt;
 
-for(const area of document.querySelectorAll('main > header, .board, main > footer, #footPlacementStatus')) {
+for(const area of document.querySelectorAll('main > header, .board, main > footer')) {
   area.addEventListener('contextmenu',event=>event.preventDefault());
 }
 
@@ -64,7 +66,6 @@ function newRound() {
     return index===0?point:point.map((value,i)=>clamp(value+offsets[index-1][i],...bounds[i]));
   });
   for(const index of [1,2]) game.feet[index]=footAt(footPoints[index]);
-  $('footPlacementStatus').hidden=true;
   reading=measure(game);
   setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=Math.random()*2*Math.PI;
   stopBubble();
@@ -112,7 +113,7 @@ function render() {
   visible('lowerPoints',plateView==='lower');
   visible('lowerHint',plateView==='lower');
   visible('slide',Boolean(plateView));
-  translate($('plate'),game.slide[0]*.6,game.slide[1]*.6);
+  translate($('plate'),game.slide[0]*plateScale,game.slide[1]*plateScale);
   $('lowerPoints').setAttribute('transform',`rotate(${game.plateRotation*180/Math.PI} 110 77)`);
   $('upper').setAttribute('transform',`rotate(${(azimuth+game.plateRotation)*180/Math.PI} 110 77)`);
   feetNodes.forEach(({stem,outer,foot,text},i)=>{
@@ -137,6 +138,8 @@ function render() {
   translate($('bubble'),...circularBubbleOffset(reading.tilt,setup));
   renderFlatBubble();
   translate($('mark'),110+reading.projection[0]*plummetScale,77+reading.projection[1]*plummetScale);
+  $('centeringBoundary').setAttribute('points',reading.centeringBoundary.map(([x,y])=>
+    `${110+x*plummetScale},${77+y*plummetScale}`).join(' '));
 }
 function legPoint(i) {
   return footPoints[i];
@@ -294,12 +297,9 @@ $('start').onclick=()=>{
 };
 $('lock').onclick=()=>{
   if(!started || !setup || finished || timeExpired()) return;
-  if(!levelLegLengths(game)) {
-    $('footPlacementStatus').hidden=false;
-    return;
-  }
-  $('footPlacementStatus').hidden=true;
-  reading=seatFeet(game);
+  const seated=seatFeet(game);
+  if(!seated) return;
+  reading=seated;
   stopBubble();
   setup=false;
   activateTool(1);
@@ -338,6 +338,8 @@ function bind(id,onStart,onMove) {
     if(id==='knobs') {
       const matrix=svg.getScreenCTM();
       session.screenScale=Math.hypot(matrix.a,matrix.b);
+      const [x,y]=knobCenters[index];
+      session.centerGrip=Math.hypot(position[0]-x,position[1]-y)<=12;
     }
     if(event.pointerType==='touch' && id==='legs') {
       session.touch={x:event.clientX,y:event.clientY,startedAt:event.timeStamp,dragging:false};
@@ -428,7 +430,6 @@ bind('legs',position=>{
     update(()=>{
       footPoints[index]=next;
       game.feet[index]=footAt(next);
-      $('footPlacementStatus').hidden=true;
     },()=>{
       footPoints[index]=before;
       game.feet[index]=previousFoot;
@@ -442,16 +443,18 @@ bind('legs',position=>{
   }
 });
 bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
-({index,position,screenScale},next)=>{
+({index,position,screenScale,centerGrip},next)=>{
   if(!active.has(2)) return;
-  const change=screwHeightChange(position,next,knobCenters[index],screenScale);
+  const change=centerGrip
+    ?screwHeightFromTravel((next[0]-position[0])*screenScale)
+    :screwHeightChange(position,next,knobCenters[index],screenScale);
   if(!change) return;
   const original=game.screws[index];
   update(()=>{game.screws[index]=clamp(original+change,-limits.screw,limits.screw);},
     ()=>{game.screws[index]=original;},true);
 });
 bind('slide',()=>plateView==='upper'?0:null,({position:[x,y]},[nextX,nextY])=>{
-  const cx=110+game.slide[0]*.6,cy=77+game.slide[1]*.6;
+  const cx=110+game.slide[0]*plateScale,cy=77+game.slide[1]*plateScale;
   const nearCenter=Math.min(Math.hypot(x-cx,y-cy),Math.hypot(nextX-cx,nextY-cy))<8;
   const delta=nearCenter?(nextX-x)/38:Math.atan2(nextY-cy,nextX-cx)-Math.atan2(y-cy,x-cx);
   azimuth=Math.atan2(Math.sin(azimuth+delta),Math.cos(azimuth+delta));
@@ -461,7 +464,7 @@ bind('slide',()=>plateView==='upper'?0:null,({position:[x,y]},[nextX,nextY])=>{
 function moveLowerPlate(start,offset,angle) {
   const previousSlide=game.slide;
   const previousRotation=game.plateRotation;
-  const next=start.slide.map((value,i)=>value+offset[i]/.6);
+  const next=start.slide.map((value,i)=>value+offset[i]*lowerSlideGain/plateScale);
   const scale=Math.min(1,limits.slide/(Math.hypot(...next)||1));
   const position=next.map(value=>value*scale);
   const rotation=start.rotation+angle;
@@ -493,7 +496,7 @@ function bindLowerPlate(svg) {
     const contacts=gripSessions();
     const mouse=event.pointerType==='mouse';
     if(mouse) {
-      const center=[110+game.slide[0]*.6,77+game.slide[1]*.6];
+      const center=[110+game.slide[0]*plateScale,77+game.slide[1]*plateScale];
       if(contacts.length || Math.hypot(position[0]-center[0],position[1]-center[1])>44) return;
     } else if(contacts.length>=2 || contacts.some(contact=>contact.mouse)) return;
     event.preventDefault();
@@ -581,7 +584,6 @@ function renderHistory() {
 function endRound(seconds) {
   showTime(seconds);
   finished=true;
-  $('footPlacementStatus').hidden=true;
   active.clear();
   bubbleHolds.clear();
   closePlate();
@@ -617,7 +619,7 @@ $('finish').onclick=()=>{
   $('history').hidden=false;
   $('score').textContent=`${total} 点`;
   $('errors').textContent=`据付 ${base} 点　時間 ${signed} 点
-求心のずれ ${reading.centering.toFixed(1)} mm
+求心のずれ ${reading.centering.toFixed(2)} mm（求心点 ${centeringScore(reading.centering).toFixed(1)} / 50）
 水平の傾き ${reading.angle.toFixed(2)} 秒角（水平点 ${horizontalScore(reading.angle).toFixed(1)} / 50）
 経過時間 ${$('timer').textContent}`;
   render();

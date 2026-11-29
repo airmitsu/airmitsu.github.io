@@ -2,7 +2,7 @@
 *{box-sizing:border-box}body{margin:0}main{max-width:660px;margin:auto;padding:12px 12px max(12px,env(safe-area-inset-bottom))}
 header,footer{display:flex;align-items:center;gap:10px;justify-content:space-between}header{background:#111f2a;color:white;border-radius:14px 14px 0 0;padding:10px 13px}h1{font-size:clamp(18px,5vw,26px);margin:0;font-weight:730}
 .board{margin-top:8px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-main > :is(header,.board,footer,#footPlacementStatus), main button{
+main > :is(header,.board,footer), main button{
   -webkit-user-select:none;
   user-select:none;
   -webkit-touch-callout:none;
@@ -60,5 +60,3 @@ button{font:700 14px system-ui;min-height:44px;border:1px solid #a6b7c2;border-r
 .result-heading{position:sticky;top:0;background:#fff;z-index:1;padding:1px 0 5px}.result-heading h2:focus{outline:none}.result-heading #score{margin:5px 0 0}.result-heading #score:empty{display:none}
 
 [data-part="3"],[data-color="3"]{touch-action:none;user-select:none}
-
-#footPlacementStatus{margin:8px 0;font-size:14px;color:#823622}
