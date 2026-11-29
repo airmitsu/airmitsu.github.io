@@ -11,7 +11,7 @@ const dot = (a,b) => a.reduce((sum,x,i) => sum+x*b[i],0);
 const cross = ([x,y,z],[u,v,w]) => [y*w-z*v,z*u-x*w,x*v-y*u];
 const norm = v => Math.hypot(...v);
 const unit = v => scale(v,1/norm(v));
-export const limits = { leg: 78, screw: 1.2, slide: 32, pitch: 1, levelTarget: 2, level: 5 };
+export const limits = { leg: 78, screw: 1.5, slide: 32, pitch: 1, levelTarget: 2, level: 5 };
 const hingeRadius = 65;
 const knobRadius = 45;
 const plateHeight = 45;
@@ -27,7 +27,8 @@ const plateVialArcsecondsPerDivision = 30;
 const plateVialDivision = 20; // SVG units between the two center lines.
 const plummetFieldDegrees = 5;
 // Touch gearing for precision. The simulated screw advances by limits.pitch mm per turn.
-const screwDegreesPerScreenPixel = .024;
+const screwDegreesPerScreenPixel = .036;
+const initialScrewError = 1.5;
 
 function frame(yaw,pitch,roll) {
   const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -115,6 +116,7 @@ export function measure(game) {
   const tilt=basis.slice(0,2).map(v=>dot(v,worldUp));
   return {
     hinges:axes.map(axis=>add(pose.slice(0,3),transform(base,scale(axis,hingeRadius)))),
+    tripodAngle: Math.atan2(Math.hypot(...base[2].slice(0,2)),base[2][2])/radiansPerArcsecond,
     hit, angle: Math.atan2(Math.hypot(...tilt),dot(basis[2],worldUp))*648000/Math.PI,
     tilt, projection: basis.slice(0,2).map(v=>dot(ray,v)/depth),
     centering: norm(subtract(target,hit))
@@ -160,12 +162,13 @@ export function levelLegLengths(game) {
 export function createGame(rand=Math.random) {
   const a=rand()*2*Math.PI, slope=.003+rand()*.005;
   const nominal=Math.hypot(footRadius-hingeRadius,nominalHeadHeight);
+  const screwOffset=()=>(2*rand()-1)*initialScrewError;
   const game={
     mark:[0,0],
     slope:[slope*Math.cos(a),slope*Math.sin(a)],
     feet:[scale(axes[0],footRadius).slice(0,2)],
     nominal, lengths:[nominal,nominal,nominal],
-    settlement:[0,0,0], clampTilt:[0,0,0], screws:[0,0,0], slide:[0,0], plateRotation:0
+    settlement:[0,0,0], clampTilt:[0,0,0], screws:[0,screwOffset(),screwOffset()], slide:[0,0], plateRotation:0
   };
   // The mark fixes the horizontal head center. The fixed foot determines
   // the head height. Find the other two ground contacts for that level pose.
@@ -191,10 +194,10 @@ export function seatFeet(game,rand=Math.random) {
     game.settlement=axes.map((_,i)=>1.5*(i===deep?29+rand()*5:1+rand()*4));
     const reading=measure(game);
     if(!reading || !levelLegLengths(game)) continue;
-    if(!fallback || reading.angle>fallback.reading.angle) {
+    if(!fallback || reading.tripodAngle>fallback.reading.tripodAngle) {
       fallback={depths:game.settlement,reading};
     }
-    if(reading.angle>maxScrewTilt+limits.level) return reading;
+    if(reading.tripodAngle>maxScrewTilt+limits.level) return reading;
   }
   game.settlement=fallback?.depths ?? [0,0,0];
   return fallback?.reading ?? measure(game);
