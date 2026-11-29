@@ -114,7 +114,7 @@ export function measure(game) {
 
 // For a horizontal head, the three hinge-plane constraints determine
 // its yaw and horizontal center. The permitted head heights follow from the three leg strokes.
-export function reachableSetup(game) {
+export function levelLegLengths(game) {
   let cosine=0, sine=0;
   game.feet.forEach(([x,y],i)=>{
     const [u,v]=axes[i];
@@ -129,19 +129,23 @@ export function reachableSetup(game) {
     return add(sum,scale(t,2*(t[0]*x+t[1]*y)/3));
   },[0,0,nominalHeadHeight]);
   const slide=subtract([...game.mark,nominalHeadHeight],center);
-  if(norm(slide)>limits.slide-1) return false;
+  if(norm(slide)>limits.slide-1) return null;
   let lower=-Infinity, upper=Infinity;
   const shortest=game.nominal-limits.leg+1;
   const longest=game.nominal+limits.leg-1;
+  const supports=[];
   for(const [i,[x,y]] of game.feet.entries()) {
     const hinge=add(center,transform(basis,scale(axes[i],hingeRadius)));
     const runSquared=(x-hinge[0])**2+(y-hinge[1])**2;
-    if(runSquared>=longest**2) return false;
+    if(runSquared>=longest**2) return null;
     const ground=contactHeight(game,i,x,y);
+    supports.push({runSquared,ground});
     lower=Math.max(lower,ground+Math.sqrt(Math.max(0,shortest**2-runSquared)));
     upper=Math.min(upper,ground+Math.sqrt(longest**2-runSquared));
   }
-  return lower<=upper;
+  if(lower>upper) return null;
+  const z=clamp(nominalHeadHeight,lower,upper);
+  return supports.map(({runSquared,ground})=>Math.sqrt(runSquared+(z-ground)**2));
 }
 
 export function initialFoot(index,across,outward) {
@@ -153,17 +157,26 @@ export function initialFoot(index,across,outward) {
 
 export function createGame(rand=Math.random) {
   const a=rand()*2*Math.PI, slope=.003+rand()*.005;
+  const nominal=Math.hypot(footRadius-hingeRadius,nominalHeadHeight);
   const game={
+    mark:[0,0],
     slope:[slope*Math.cos(a),slope*Math.sin(a)],
-    feet:axes.map((_,i)=>initialFoot(i,0,0)),
-    lengths:[], settlement:[0,0,0], clampTilt:[0,0,0], screws:[0,0,0], slide:[0,0], mark:[0,0]
+    feet:[initialFoot(0,0,0)],
+    nominal, lengths:[nominal,nominal,nominal],
+    settlement:[0,0,0], clampTilt:[0,0,0], screws:[0,0,0], slide:[0,0]
   };
-  const flatLengths=game.feet.map(([x,y],i)=>Math.hypot(x-hingeRadius*axes[i][0],y-hingeRadius*axes[i][1],nominalHeadHeight-height(game,x,y)));
-  game.lengths=flatLengths;
-  const level=measure(game);
-  game.mark=[level.hit[0]+8,level.hit[1]-7];
-  game.nominal=Math.hypot(footRadius-hingeRadius,nominalHeadHeight);
-  game.lengths=[game.nominal,game.nominal,game.nominal];
+  // The mark fixes the horizontal head center. The fixed foot determines
+  // the head height. Find the other two ground contacts for that level pose.
+  const z=nominalHeadHeight+height(game,...game.feet[0]);
+  for(const index of [1,2]) {
+    const [x,y]=axes[index];
+    const grade=height(game,x,y);
+    const a=1+grade**2;
+    const b=hingeRadius+z*grade;
+    const c=hingeRadius**2+z**2-nominal**2;
+    const radius=(b+Math.sqrt(b*b-a*c))/a;
+    game.feet.push([radius*x,radius*y]);
+  }
   return game;
 }
 
@@ -175,7 +188,7 @@ export function seatFeet(game,rand=Math.random) {
     const deep=(first+attempt)%3;
     game.settlement=axes.map((_,i)=>1.5*(i===deep?29+rand()*5:1+rand()*4));
     const reading=measure(game);
-    if(!reading || !reachableSetup(game)) continue;
+    if(!reading || !levelLegLengths(game)) continue;
     if(!fallback || reading.angle>fallback.reading.angle) {
       fallback={depths:game.settlement,reading};
     }

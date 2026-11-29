@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=33';
-import { createHistory, summarize } from './history.mjs?v=33';
+import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=34';
+import { createHistory, summarize } from './history.mjs?v=34';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -9,15 +9,16 @@ const history=createHistory({
 const partButtons = [...document.querySelectorAll('[data-part]')];
 const plateButtons = [...document.querySelectorAll('[data-plate]')];
 const knobCenters = [[110,34],[55,115],[165,115]];
-const arrangements=[
-  [[110,18],[167,105],[53,105]],
-  [[110,18],[178,103],[42,103]],
-  [[110,18],[158,112],[62,112]],
-  [[110,18],[162,110],[45,105]],
-  [[110,18],[175,105],[58,110]]
+const footOffsets=[
+  [[0,7],[0,7]],
+  [[11,5],[-11,5]],
+  [[-9,-8],[9,-8]],
+  [[-5,10],[-8,-6]],
+  [[8,-6],[5,10]]
 ];
 const bounds=[[18,202],[18,137]];
 const footOrigins=[[110,18],[167,99],[53,99]];
+const millimetersPerFootUnit=.82;
 let round=0;
 let footPoints, seatedHead, started, plateView, lastPlate, plateMoved;
 const NS = 'http://www.w3.org/2000/svg';
@@ -52,8 +53,14 @@ knobCenters.forEach(([x,y],i)=>{
 
 function newRound() {
   game=createGame();
-  footPoints=arrangements[round % arrangements.length].map(point=>[...point]);
-  round++;
+  const offsets=footOffsets[round++ % footOffsets.length];
+  footPoints=footOrigins.map(([x,y],index)=>{
+    if(index===0) return [x,y];
+    const baseRadius=Math.hypot(...initialFoot(index,0,0));
+    const radialShift=Math.hypot(...game.feet[index])-baseRadius;
+    const [dx,dy]=offsets[index-1];
+    return [x+dx,clamp(y+radialShift/millimetersPerFootUnit+dy,...bounds[1])];
+  });
   for(const index of [1,2]) game.feet[index]=footAt(index,footPoints[index]);
   reading=measure(game);
   setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=Math.random()*2*Math.PI;
@@ -137,7 +144,7 @@ function tripodHeadPoint() {
 function footAt(index,point) {
   const [across,outward]=point.map((v,i)=>{
     const home=footOrigins[index][i];
-    return i===1?(v-home)*.82/55:(v-home)/Math.max(home-bounds[i][0],bounds[i][1]-home);
+    return i===1?(v-home)*millimetersPerFootUnit/55:(v-home)/Math.max(home-bounds[i][0],bounds[i][1]-home);
   });
   return initialFoot(index,across,outward);
 }
