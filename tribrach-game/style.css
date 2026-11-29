@@ -2,6 +2,16 @@
 *{box-sizing:border-box}body{margin:0}main{max-width:660px;margin:auto;padding:12px 12px max(12px,env(safe-area-inset-bottom))}
 header,footer{display:flex;align-items:center;gap:10px;justify-content:space-between}header{background:#111f2a;color:white;border-radius:14px 14px 0 0;padding:10px 13px}h1{font-size:clamp(18px,5vw,26px);margin:0;font-weight:730}
 .board{margin-top:8px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+main > :is(header,.board,footer,#footPlacementStatus), main button{
+  -webkit-user-select:none;
+  user-select:none;
+  -webkit-touch-callout:none;
+}
+.board :is(svg,text),.board button{
+  -webkit-user-select:none;
+  user-select:none;
+  -webkit-touch-callout:none;
+}
 .panel{position:relative;min-height:0;background:#f8fbfc;display:flex;flex-direction:column;box-shadow:inset 0 0 0 2px transparent}
 .panel.active{box-shadow:inset 0 0 0 2px var(--accent)}h2{font-size:14px;margin:7px 9px 0;font-weight:700}.panel.active h2{color:var(--accent)}
 [data-color="1"],[data-part="1"]{--accent:#156044}[data-color="2"],[data-part="2"]{--accent:#234f9b}[data-color="3"],[data-part="3"]{--accent:#624786}[data-color="4"],[data-part="4"]{--accent:#16627a}[data-color="5"],[data-part="5"]{--accent:#984610}
@@ -28,6 +38,10 @@ button{font:700 14px system-ui;min-height:44px;border:1px solid #a6b7c2;border-r
 .plate-switch button:disabled{opacity:.5;cursor:default}
 
 .plate-header{display:flex;min-height:30px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:0 5px;gap:0 3px}.plate-header h2{margin:0 4px}.plate-switch{display:flex;gap:3px}.plate-switch button{min-height:25px;padding:0 4px;font-size:12px}
+#lowerPoints circle{fill:#fff5cf;stroke:var(--ink);stroke-width:1}
+#lowerPoints text{font-size:17px}
+#lowerPoints .held circle{fill:#f6c778}
+#lowerHint{font-size:13px}
 
 #history{margin-top:8px;background:#f8fbfc;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px}
 #historyHeading{font-size:15px;margin:0}

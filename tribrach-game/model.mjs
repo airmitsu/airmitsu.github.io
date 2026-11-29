@@ -96,7 +96,8 @@ export function measure(game) {
   const n=unit(cross(subtract(support[1],support[0]),subtract(support[2],support[0])));
   const x=unit(subtract([1,0,0],scale(n,n[0])));
   const y=cross(n,x);
-  const basis=[x,y,n].map(v=>transform(base,v));
+  const plate=frame(game.plateRotation,0,0).map(v=>transform(base,v));
+  const basis=[x,y,n].map(v=>transform(plate,v));
   const center=add(pose.slice(0,3),transform(base,[...game.slide,plateHeight+game.screws.reduce((a,b)=>a+b)/3]));
   const optic=add(center,scale(basis[2],opticOffset));
   const downward=scale(basis[2],-1);
@@ -157,7 +158,7 @@ export function createGame(rand=Math.random) {
     slope:[slope*Math.cos(a),slope*Math.sin(a)],
     feet:[scale(axes[0],footRadius).slice(0,2)],
     nominal, lengths:[nominal,nominal,nominal],
-    settlement:[0,0,0], clampTilt:[0,0,0], screws:[0,0,0], slide:[0,0]
+    settlement:[0,0,0], clampTilt:[0,0,0], screws:[0,0,0], slide:[0,0], plateRotation:0
   };
   // The mark fixes the horizontal head center. The fixed foot determines
   // the head height. Find the other two ground contacts for that level pose.

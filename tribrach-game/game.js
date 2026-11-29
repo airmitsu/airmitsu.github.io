@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, horizontalScore, score, timedScore, timeLimit } from './model.mjs?v=40';
-import { createHistory, summarize } from './history.mjs?v=40';
+import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, horizontalScore, score, timedScore, timeLimit } from './model.mjs?v=41';
+import { createHistory, summarize } from './history.mjs?v=41';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -28,6 +28,10 @@ let bubbleTilt, bubbleVelocity, animation=0, lastFrame=0;
 const pointers = new Map();
 const bubbleHolds = new Set();
 let installPrompt;
+
+for(const area of document.querySelectorAll('main > header, .board, main > footer, #footPlacementStatus')) {
+  area.addEventListener('contextmenu',event=>event.preventDefault());
+}
 
 function svgNode(parent,name,attrs) {
   const node=document.createElementNS(NS,name);
@@ -105,9 +109,15 @@ function render() {
   }
   visible('tube',plateView==='upper');
   visible('upper',plateView==='upper');
+  visible('lowerPoints',plateView==='lower');
+  visible('lowerHint',plateView==='lower');
   visible('slide',Boolean(plateView));
+  for(const grip of $('lowerPoints').children) {
+    grip.classList.toggle('held',[...pointers.values()].some(pointer=>pointer.target===grip));
+  }
   translate($('plate'),game.slide[0]*.6,game.slide[1]*.6);
-  $('upper').setAttribute('transform',`rotate(${azimuth*180/Math.PI} 110 77)`);
+  $('lowerPoints').setAttribute('transform',`rotate(${game.plateRotation*180/Math.PI} 110 77)`);
+  $('upper').setAttribute('transform',`rotate(${(azimuth+game.plateRotation)*180/Math.PI} 110 77)`);
   feetNodes.forEach(({stem,outer,foot,text},i)=>{
     const [x,y]=legPoint(i);
     const [hx,hy]=planPoint(reading.hinges[i]);
@@ -332,7 +342,7 @@ function bind(id,onStart,onMove) {
       const matrix=svg.getScreenCTM();
       session.screenScale=Math.hypot(matrix.a,matrix.b);
     }
-    if(event.pointerType==='touch' && (id==='legs' || (id==='slide' && plateView==='lower'))) {
+    if(event.pointerType==='touch' && id==='legs') {
       session.touch={x:event.clientX,y:event.clientY,startedAt:event.timeStamp,dragging:false};
     }
     if(id==='legs' && !setup) {
@@ -443,29 +453,102 @@ bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
   update(()=>{game.screws[index]=clamp(original+change,-limits.screw,limits.screw);},
     ()=>{game.screws[index]=original;},true);
 });
-bind('slide',([x,y])=>{
-  if(!plateView) return null;
-  if(plateView==='upper') return 0;
+bind('slide',()=>plateView==='upper'?0:null,({position:[x,y]},[nextX,nextY])=>{
   const cx=110+game.slide[0]*.6,cy=77+game.slide[1]*.6;
-  return Math.hypot(x-cx,y-cy)<=42?0:null;
-},({position:[x,y]},[nextX,nextY])=>{
-  if(plateView==='upper') {
-    const cx=110+game.slide[0]*.6,cy=77+game.slide[1]*.6;
-    const nearCenter=Math.min(Math.hypot(x-cx,y-cy),Math.hypot(nextX-cx,nextY-cy))<8;
-    const delta=nearCenter?(nextX-x)/38:Math.atan2(nextY-cy,nextX-cx)-Math.atan2(y-cy,x-cx);
-    azimuth=Math.atan2(Math.sin(azimuth+delta),Math.cos(azimuth+delta));
-    render();
-    return;
-  }
-  if(plateView!=='lower' || !active.has(5)) return;
-  const original=game.slide;
-  const next=[original[0]+(nextX-x)/.6,original[1]+(nextY-y)/.6];
+  const nearCenter=Math.min(Math.hypot(x-cx,y-cy),Math.hypot(nextX-cx,nextY-cy))<8;
+  const delta=nearCenter?(nextX-x)/38:Math.atan2(nextY-cy,nextX-cx)-Math.atan2(y-cy,x-cx);
+  azimuth=Math.atan2(Math.sin(azimuth+delta),Math.cos(azimuth+delta));
+  render();
+});
+
+function moveLowerPlate(start,offset,angle) {
+  const previousSlide=game.slide;
+  const previousRotation=game.plateRotation;
+  const next=start.slide.map((value,i)=>value+offset[i]/.6);
   const scale=Math.min(1,limits.slide/(Math.hypot(...next)||1));
   const position=next.map(value=>value*scale);
-  if(Math.hypot(position[0]-original[0],position[1]-original[1])<1e-6) return;
-  update(()=>{game.slide=position;},()=>{game.slide=original;});
+  const rotation=start.rotation+angle;
+  if(Math.hypot(position[0]-previousSlide[0],position[1]-previousSlide[1])<1e-6 &&
+    Math.abs(rotation-previousRotation)<1e-6) return;
+  update(()=>{
+    game.slide=position;
+    game.plateRotation=rotation;
+  },()=>{
+    game.slide=previousSlide;
+    game.plateRotation=previousRotation;
+  });
   if(game.slide===position) plateMoved=true;
-});
+}
+
+function lowerGripPose([a,b]) {
+  return {
+    center:a.position.map((value,i)=>(value+b.position[i])/2),
+    angle:Math.atan2(b.position[1]-a.position[1],b.position[0]-a.position[0])
+  };
+}
+
+function bindLowerPlate(svg) {
+  let gesture=null;
+  const gripSessions=()=>[...pointers.values()].filter(session=>session.id==='lower');
+  svg.addEventListener('pointerdown',event=>{
+    if(!started || finished || plateView!=='lower' || event.button!==0 || timeExpired()) return;
+    const position=point(event,svg);
+    const target=event.target.closest('[data-grip]');
+    const contacts=gripSessions();
+    const mouse=event.pointerType==='mouse';
+    if(mouse) {
+      const center=[110+game.slide[0]*.6,77+game.slide[1]*.6];
+      if(contacts.length || Math.hypot(position[0]-center[0],position[1]-center[1])>44) return;
+    } else if(!target || contacts.some(contact=>contact.mouse || contact.target===target)) return;
+    event.preventDefault();
+    svg.setPointerCapture(event.pointerId);
+    const session={id:'lower',position,target,mouse};
+    pointers.set(event.pointerId,session);
+    const origin={slide:game.slide,rotation:game.plateRotation};
+    if(mouse) {
+      gesture={...origin,center:position,angle:0};
+    } else if(contacts.length===1) {
+      gesture={...origin,...lowerGripPose([contacts[0],session])};
+    } else {
+      gesture=null;
+    }
+    render();
+  });
+  svg.addEventListener('pointermove',event=>{
+    const session=pointers.get(event.pointerId);
+    if(session?.id!=='lower' || finished || timeExpired()) return;
+    const position=point(event,svg);
+    const start=gesture;
+    if(!start) {
+      session.position=position;
+      return;
+    }
+    if(session.mouse) {
+      const offset=position.map((value,i)=>value-start.center[i]);
+      moveLowerPlate(start,offset,0);
+      return;
+    }
+    // Leave the last few milliseconds out when a finger lifts.
+    setTimeout(()=>{
+      if(gesture!==start || pointers.get(event.pointerId)!==session || finished || timeExpired()) return;
+      session.position=position;
+      const {center,angle}=lowerGripPose(gripSessions());
+      const rotation=angle-start.angle;
+      moveLowerPlate(start,center.map((value,i)=>value-start.center[i]),
+        Math.atan2(Math.sin(rotation),Math.cos(rotation)));
+    },32);
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture']) {
+    svg.addEventListener(type,event=>{
+      const session=pointers.get(event.pointerId);
+      if(session?.id!=='lower') return;
+      pointers.delete(event.pointerId);
+      gesture=null;
+      render();
+    });
+  }
+}
+bindLowerPlate($('slide'));
 
 function elapsedSeconds() {
   return started?Math.floor((performance.now()-startTime)/1000):0;
