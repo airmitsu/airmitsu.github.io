@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, screwHeightFromTravel, tightenPlate, plummetScale, centeringScore, horizontalScore, levelCorrectionAxis, score, timedScore, timeLimit } from './model.mjs?v=52';
-import { createHistory, summarize } from './history.mjs?v=52';
+import { axes, clamp, limits, measure, createGame, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, screwHeightFromTravel, tightenPlate, plummetScale, centeringScore, horizontalScore, levelCorrectionAxis, score, timedScore, timeLimit } from './model.mjs?v=53';
+import { createHistory, summarize } from './history.mjs?v=53';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -22,6 +22,7 @@ const planOrigin=[110,72];
 const planScale=[.14,.115];
 const plateScale=.6;
 const lowerSlideGain=.25;
+const lowerRotationGain=.25;
 let round=0;
 let footPoints, started, plateView, lastPlate, plateMoved;
 const NS = 'http://www.w3.org/2000/svg';
@@ -506,9 +507,9 @@ function bindLowerPlate(svg) {
     pointers.set(event.pointerId,session);
     const origin={slide:game.slide,rotation:game.plateRotation};
     if(mouse) {
-      gesture={...origin,center:position,angle:0};
+      gesture={...origin,center:position};
     } else if(contacts.length===1) {
-      gesture={...origin,...lowerGripPose([contacts[0],session])};
+      gesture={...origin,...lowerGripPose([contacts[0],session]),turn:0};
     } else {
       gesture=null;
     }
@@ -532,9 +533,11 @@ function bindLowerPlate(svg) {
       if(gesture!==start || pointers.get(event.pointerId)!==session || finished || timeExpired()) return;
       session.position=position;
       const {center,angle}=lowerGripPose(gripSessions());
-      const rotation=angle-start.angle;
-      moveLowerPlate(start,center.map((value,i)=>value-start.center[i]),
-        Math.atan2(Math.sin(rotation),Math.cos(rotation)));
+      const step=angle-start.angle;
+      // Accumulate the shortest change between samples to cross ±180° smoothly.
+      start.turn+=Math.atan2(Math.sin(step),Math.cos(step));
+      start.angle=angle;
+      moveLowerPlate(start,center.map((value,i)=>value-start.center[i]),start.turn*lowerRotationGain);
     },32);
   });
   for(const type of ['pointerup','pointercancel','lostpointercapture']) {

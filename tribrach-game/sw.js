@@ -1,5 +1,5 @@
 const scope = new URL(self.registration.scope);
-const version = '52';
+const version = '53';
 const cachePrefix = `tribrach-${scope.pathname}-`;
 const cacheName = `${cachePrefix}v${version}`;
 const home = new URL('./',scope).href;
