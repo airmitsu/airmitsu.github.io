@@ -14,6 +14,10 @@ const unit = v => scale(v,1/norm(v));
 export const limits = { leg: 78, screw: 1.2, slide: 32, pitch: 1, level: 2 };
 const hingeRadius = 65;
 const knobRadius = 45;
+const plateHeight = 45;
+const opticOffset = 55;
+const nominalInstrumentHeight = 1450;
+const nominalHeadHeight = nominalInstrumentHeight-plateHeight-opticOffset;
 const footRadius = 470;
 const footTravel = 55;
 const worldUp = [0,0,1];
@@ -63,7 +67,7 @@ function solveLinear(matrix,values) {
 
 function tripod(game) {
   // The same geometry must converge from the same starting pose on every drag.
-  let pose=[0,0,1250,0,0,0];
+  let pose=[0,0,nominalHeadHeight,0,0,0];
   for(let step=0;step<18;step++) {
     const errors=residual(game,pose);
     if(norm(errors)<1e-6) return pose;
@@ -88,13 +92,13 @@ export function measure(game) {
   const pose=tripod(game);
   if(!pose) return null;
   const base=frame(...pose.slice(3));
-  const support=axes.map((v,i)=>add(scale(v,knobRadius),[0,0,45+game.screws[i]+dot(v,game.clampTilt)*knobRadius]));
+  const support=axes.map((v,i)=>add(scale(v,knobRadius),[0,0,plateHeight+game.screws[i]+dot(v,game.clampTilt)*knobRadius]));
   const n=unit(cross(subtract(support[1],support[0]),subtract(support[2],support[0])));
   const x=unit(subtract([1,0,0],scale(n,n[0])));
   const y=cross(n,x);
   const basis=[x,y,n].map(v=>transform(base,v));
-  const center=add(pose.slice(0,3),transform(base,[...game.slide,45+game.screws.reduce((a,b)=>a+b)/3]));
-  const optic=add(center,scale(basis[2],55));
+  const center=add(pose.slice(0,3),transform(base,[...game.slide,plateHeight+game.screws.reduce((a,b)=>a+b)/3]));
+  const optic=add(center,scale(basis[2],opticOffset));
   const downward=scale(basis[2],-1);
   const groundNormal=[-game.slope[0],-game.slope[1],1];
   const hit=add(optic,scale(downward,-dot(groundNormal,optic)/dot(groundNormal,downward)));
@@ -123,8 +127,8 @@ export function reachableSetup(game) {
   const center=tangents.reduce((sum,t,i)=>{
     const [x,y]=game.feet[i];
     return add(sum,scale(t,2*(t[0]*x+t[1]*y)/3));
-  },[0,0,1250]);
-  const slide=subtract([...game.mark,1250],center);
+  },[0,0,nominalHeadHeight]);
+  const slide=subtract([...game.mark,nominalHeadHeight],center);
   if(norm(slide)>limits.slide-1) return false;
   let lower=-Infinity, upper=Infinity;
   const shortest=game.nominal-limits.leg+1;
@@ -154,11 +158,11 @@ export function createGame(rand=Math.random) {
     feet:axes.map((_,i)=>initialFoot(i,0,0)),
     lengths:[], settlement:[0,0,0], clampTilt:[0,0,0], screws:[0,0,0], slide:[0,0], mark:[0,0]
   };
-  const flatLengths=game.feet.map(([x,y],i)=>Math.hypot(x-hingeRadius*axes[i][0],y-hingeRadius*axes[i][1],1250-height(game,x,y)));
+  const flatLengths=game.feet.map(([x,y],i)=>Math.hypot(x-hingeRadius*axes[i][0],y-hingeRadius*axes[i][1],nominalHeadHeight-height(game,x,y)));
   game.lengths=flatLengths;
   const level=measure(game);
   game.mark=[level.hit[0]+8,level.hit[1]-7];
-  game.nominal=Math.hypot(footRadius-hingeRadius,1250);
+  game.nominal=Math.hypot(footRadius-hingeRadius,nominalHeadHeight);
   game.lengths=[game.nominal,game.nominal,game.nominal];
   return game;
 }
@@ -193,11 +197,11 @@ export function circularBubbleOffset(tilt,placingFeet) {
 
 export function flatBubbleOffset(tilt,azimuth) {
   const component=tilt[0]*Math.cos(azimuth)+tilt[1]*Math.sin(azimuth);
-  return 10*Math.tanh(component/.000024)+15*Math.tanh(component/.0007);
+  return clamp(component*420000,-25,25);
 }
 
-export function screwHeightChange(angle,fine) {
-  return angle*limits.pitch/(2*Math.PI)*(fine?.01:1);
+export function screwHeightChange(angle) {
+  return angle*limits.pitch/(4*Math.PI);
 }
 
 export function tightenPlate(game,rand=Math.random) {
@@ -208,6 +212,7 @@ export function tightenPlate(game,rand=Math.random) {
 }
 
 export const innerAngle=10/450;
+export const plummetScale=1500;
 export function score(reading) {
   const offCenter=Math.hypot(...reading.projection)/innerAngle;
   const offLevel=reading.angle/limits.level;

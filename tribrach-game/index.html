@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111f2a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="整準台据付">
-<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=30"><link rel="icon" type="image/png" href="./icon-192.png?v=30"><link rel="apple-touch-icon" href="./icon-192.png?v=30"><link rel="stylesheet" href="./style.css?v=30">
+<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=33"><link rel="icon" type="image/png" href="./icon-192.png?v=33"><link rel="apple-touch-icon" href="./icon-192.png?v=33"><link rel="stylesheet" href="./style.css?v=33">
 </head>
 <body><main>
-<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.30</span></h1><button id="install" hidden>インストール</button></header>
+<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.33</span></h1><button id="install" hidden>インストール</button></header>
 <div class="board">
 <section class="panel instrument-panel"><div class="instrument">
 <svg viewBox="0 0 220 155" aria-label="据え付けの部材">
@@ -55,8 +55,8 @@
 <button type="button" data-plate="upper" disabled>上盤</button>
 </div></div>
 <svg class="drawing grip" id="slide" viewBox="0 0 220 155" aria-label="整準台の移動面" role="img">
-<circle cx="110" cy="77" r="62" class="rim"/><circle cx="110" cy="77" r="49" class="hair" stroke-dasharray="3 5"/>
-<g id="plate"><circle cx="110" cy="77" r="39" class="gold"/>
+<circle cx="110" cy="77" r="72" class="rim"/><circle cx="110" cy="77" r="57" class="hair" stroke-dasharray="3 5"/>
+<g id="plate"><circle cx="110" cy="77" r="44" class="gold"/>
 <g id="upper">
 <g id="tube" transform="translate(0 -16)"><rect x="77" y="68" width="66" height="18" rx="9" class="rim"/>
 <path d="M100 68v18m20-18v18" class="hair"/>
@@ -64,16 +64,21 @@
 </svg></section>
 <section class="panel" data-color="1"><h2><button class="panel-toggle" data-part="1">三脚</button></h2><div id="legContent">
 <svg class="drawing grip" id="legs" viewBox="0 0 220 155" role="img" aria-label="三脚の足先と脚長の操作面"></svg></div></section>
-<section class="panel" data-color="2"><h2><button class="panel-toggle" data-part="2">整準ねじ</button></h2><div id="screwContent"><button id="fineScrews" type="button" aria-pressed="false" hidden>微調整</button>
+<section class="panel" data-color="2"><h2><button class="panel-toggle" data-part="2">整準ねじ</button></h2><div id="screwContent">
 <svg class="drawing grip" id="knobs" viewBox="0 0 220 155" role="img" aria-label="3本の整準ねじ"></svg></div></section>
 <section class="panel" data-color="3"><h2><button class="panel-toggle" data-part="3">円形気泡管</button></h2>
 <svg class="drawing" id="bubbleView" viewBox="0 0 220 155" role="img" aria-label="円形気泡管の視野"><circle cx="110" cy="77" r="57" class="glass"/><circle cx="110" cy="77" r="16" class="hair"/><circle id="bubble" cx="110" cy="77" r="13" class="blue"/></svg></section>
 <section class="panel" data-color="4"><h2><button class="panel-toggle" data-part="4">求心望遠鏡</button></h2>
 <svg class="drawing" id="opticView" viewBox="0 0 220 155" role="img" aria-label="求心望遠鏡の視野">
 <defs><clipPath id="field"><circle cx="110" cy="77" r="67"/></clipPath></defs>
-<circle cx="110" cy="77" r="67" class="glass"/>
-<g clip-path="url(#field)"><g id="mark"><circle r="8" class="gold"/><path d="M-5 0h10M0-5v10" class="hair"/></g></g>
-<circle cx="110" cy="77" r="10" class="hair"/><path d="M104 77h12m-6-6v12" class="hair"/>
+<rect x="36" y="3" width="148" height="148" rx="3" fill="#171819"/>
+<circle cx="110" cy="77" r="67" fill="#dacaab" stroke="#435764" stroke-width="1"/>
+<g clip-path="url(#field)"><g id="mark">
+<circle r="33" fill="#dc7666" stroke="#b05d4d" stroke-width="1"/>
+<circle r="14" fill="#e2e0d9" stroke="#827f79" stroke-width="1"/>
+<path d="M-9 0h18M0-9v18" stroke="#b85c4d" stroke-width="2.4" transform="rotate(-19)"/>
+</g></g>
+<g fill="none" stroke="#202020"><circle cx="110" cy="77" r="12" stroke-width="1.5"/><circle cx="110" cy="77" r="4" stroke-width=".7"/></g>
 </svg></section>
 </div>
 <footer><output id="timer" aria-label="経過時間">00:00</output><button id="start">据付開始</button><button id="lock" hidden>足先を踏み込む</button><button id="finish" hidden>据付完了</button><button id="showResult" hidden>結果を見る</button></footer>
@@ -85,4 +90,4 @@
 </section>
 <form method="dialog"><button id="retry" value="retry">もう一度</button></form>
 </dialog>
-</main><script type="module" src="./game.js?v=30"></script></body></html>
+</main><script type="module" src="./game.js?v=33"></script></body></html>

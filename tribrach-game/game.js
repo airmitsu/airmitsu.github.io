@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, score, timedScore, timeLimit } from './model.mjs?v=30';
-import { createHistory, summarize } from './history.mjs?v=30';
+import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=33';
+import { createHistory, summarize } from './history.mjs?v=33';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -21,9 +21,10 @@ const footOrigins=[[110,18],[167,99],[53,99]];
 let round=0;
 let footPoints, seatedHead, started, plateView, lastPlate, plateMoved;
 const NS = 'http://www.w3.org/2000/svg';
-let game, reading, active, setup, finished, review, fineScrews, azimuth, startTime;
+let game, reading, active, setup, finished, review, azimuth, startTime;
 let bubbleTilt, bubbleVelocity, animation=0, lastFrame=0;
 const pointers = new Map();
+const bubbleHolds = new Set();
 let installPrompt;
 
 function svgNode(parent,name,attrs) {
@@ -55,24 +56,33 @@ function newRound() {
   round++;
   for(const index of [1,2]) game.feet[index]=footAt(index,footPoints[index]);
   reading=measure(game);
-  setup=true; started=false; finished=false; review=false; fineScrews=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=Math.random()*2*Math.PI;
+  setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=Math.random()*2*Math.PI;
   stopBubble();
   pointers.clear();
+  bubbleHolds.clear();
   render();
   showTime();
 }
 function visible(id,on) { $(id).classList.toggle('off',!on); }
+function momentaryBubble() {
+  return started && !finished && (setup || active.has(1)) && active.has(4);
+}
 function render() {
+  const peeking=momentaryBubble() && bubbleHolds.size>0;
+  const bubbleVisible=active.has(3) || peeking;
+  const opticVisible=active.has(4) && !peeking;
   for(const button of partButtons) {
     const id=+button.dataset.part;
-    const selected=id===6?Boolean(plateView):active.has(id);
+    const selected=id===6?Boolean(plateView):id===3?bubbleVisible:id===4?opticVisible:active.has(id);
     const disabled=finished || !started || (setup && id!==3);
     button.setAttribute('aria-pressed',String(selected));
     button.setAttribute('aria-disabled',String(disabled));
     if(button.tagName==='BUTTON') button.disabled=disabled;
   }
   for(const panel of document.querySelectorAll('[data-color]')) {
-    panel.classList.toggle('active',(panel.id==='platePanel'?plateView==='lower' && active.has(5):active.has(+panel.dataset.color)) || (started && setup && panel.dataset.color==='1'));
+    const id=+panel.dataset.color;
+    const selected=panel.id==='platePanel'?plateView==='lower' && active.has(5):id===3?bubbleVisible:id===4?opticVisible:active.has(id);
+    panel.classList.toggle('active',selected || (started && setup && id===1));
   }
   $('start').hidden=started;
   $('lock').hidden=!started || !setup || finished;
@@ -81,10 +91,8 @@ function render() {
   $('showSetup').hidden=!review;
   visible('legContent',review || (started && !finished && (setup || active.has(1))));
   visible('screwContent',review || active.has(2));
-  $('fineScrews').hidden=finished || !active.has(2);
-  $('fineScrews').setAttribute('aria-pressed',String(fineScrews));
-  visible('bubbleView',review || active.has(3));
-  visible('opticView',review || active.has(4));
+  visible('bubbleView',review || bubbleVisible);
+  visible('opticView',review || opticVisible);
   for(const button of plateButtons) {
     button.disabled=!started || setup || finished;
     button.setAttribute('aria-pressed',String(plateView===button.dataset.plate));
@@ -115,7 +123,7 @@ function render() {
   });
   translate($('bubble'),...circularBubbleOffset(reading.tilt,setup));
   renderFlatBubble();
-  translate($('mark'),110+reading.projection[0]*450,77+reading.projection[1]*450);
+  translate($('mark'),110+reading.projection[0]*plummetScale,77+reading.projection[1]*plummetScale);
 }
 function legPoint(i) {
   return footPoints[i];
@@ -191,7 +199,7 @@ function closePlate() {
   active.delete(6);
 }
 function toggle(id) {
-  if(pointers.size) return;
+  if(pointers.size || (id===3 && momentaryBubble())) return;
   if(id===6) {
     if(plateView) closePlate();
     else selectPlate(lastPlate ?? 'lower');
@@ -202,11 +210,51 @@ function toggle(id) {
   }
   render();
 }
+function beginBubbleHold(token) {
+  if(!momentaryBubble()) return false;
+  bubbleHolds.add(token);
+  render();
+  return true;
+}
+function endBubbleHold(token) {
+  if(bubbleHolds.delete(token)) render();
+}
+function bindBubbleHold(element,accept=()=>true) {
+  element.addEventListener('pointerdown',event=>{
+    if(event.button!==0 || !accept(event) || !beginBubbleHold(event.pointerId)) return;
+    event.preventDefault();
+    element.setPointerCapture(event.pointerId);
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture']) {
+    element.addEventListener(type,event=>endBubbleHold(event.pointerId));
+  }
+  element.addEventListener('contextmenu',event=>{
+    if(momentaryBubble() && accept(event)) event.preventDefault();
+  });
+}
+window.addEventListener('blur',()=>{
+  if(!bubbleHolds.size) return;
+  bubbleHolds.clear();
+  render();
+});
 partButtons.forEach(button=>{
   const activate=()=>{
     if(button.getAttribute('aria-disabled')==='true') return;
     toggle(+button.dataset.part);
   };
+  if(+button.dataset.part===3) {
+    bindBubbleHold(button);
+    button.addEventListener('keydown',event=>{
+      if((event.key==='Enter' || event.key===' ') && beginBubbleHold(button)) event.preventDefault();
+    });
+    button.addEventListener('keyup',event=>{
+      if((event.key==='Enter' || event.key===' ') && bubbleHolds.has(button)) {
+        event.preventDefault();
+        endBubbleHold(button);
+      }
+    });
+    button.addEventListener('blur',()=>endBubbleHold(button));
+  }
   button.addEventListener('click',activate);
   if(button.tagName!=='BUTTON') button.addEventListener('keydown',event=>{
     if(event.key!=='Enter' && event.key!==' ') return;
@@ -217,6 +265,7 @@ partButtons.forEach(button=>{
 for(const panel of document.querySelectorAll('[data-color]')) {
   const button=panel.querySelector('.panel-toggle');
   if(!button) continue;
+  if(+button.dataset.part===3) bindBubbleHold(panel,event=>!event.target.closest('button'));
   panel.addEventListener('click',event=>{
     if(event.target.closest('button, svg') || button.disabled) return;
     toggle(+button.dataset.part);
@@ -232,7 +281,7 @@ for(const button of plateButtons) {
 }
 $('start').onclick=()=>{
   started=true;
-  activateTool(3);
+  activateTool(4);
   startTime=performance.now();
   render();
   showTime();
@@ -243,7 +292,9 @@ $('lock').onclick=()=>{
   seatedHead=reading.head;
   stopBubble();
   setup=false;
+  activateTool(1);
   pointers.clear();
+  bubbleHolds.clear();
   render();
 };
 
@@ -340,11 +391,6 @@ bind('legs',position=>{
     update(()=>{game.lengths[index]=clamp(startLength+change,min,max);},()=>{game.lengths[index]=original;});
   }
 });
-$('fineScrews').onclick=()=>{
-  if(!active.has(2) || finished || pointers.size) return;
-  fineScrews=!fineScrews;
-  render();
-};
 bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
 ({index,position:[x,y]},[nextX,nextY])=>{
   if(!active.has(2)) return;
@@ -353,7 +399,7 @@ bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
   const raw=Math.atan2(nextY-cy,nextX-cx)-Math.atan2(y-cy,x-cx);
   const angle=Math.atan2(Math.sin(raw),Math.cos(raw));
   const original=game.screws[index];
-  update(()=>{game.screws[index]=clamp(original+screwHeightChange(angle,fineScrews),-limits.screw,limits.screw);},
+  update(()=>{game.screws[index]=clamp(original+screwHeightChange(angle),-limits.screw,limits.screw);},
     ()=>{game.screws[index]=original;},true);
 });
 bind('slide',()=>plateView?0:null,({position:[x,y]},[nextX,nextY])=>{
@@ -413,6 +459,7 @@ function endRound(seconds) {
   showTime(seconds);
   finished=true;
   active.clear();
+  bubbleHolds.clear();
   closePlate();
   pointers.clear();
   stopBubble();
