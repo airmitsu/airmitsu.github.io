@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=37';
-import { createHistory, summarize } from './history.mjs?v=37';
+import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=38';
+import { createHistory, summarize } from './history.mjs?v=38';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
