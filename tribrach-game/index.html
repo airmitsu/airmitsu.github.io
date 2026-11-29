@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111f2a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="整準台据付">
-<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=47"><link rel="icon" type="image/png" href="./icon-192.png?v=47"><link rel="apple-touch-icon" href="./icon-192.png?v=47"><link rel="stylesheet" href="./style.css?v=47">
+<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=50"><link rel="icon" type="image/png" href="./icon-192.png?v=50"><link rel="apple-touch-icon" href="./icon-192.png?v=50"><link rel="stylesheet" href="./style.css?v=50">
 </head>
 <body><main>
-<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.47</span></h1><button id="install" hidden>インストール</button></header>
+<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.50</span></h1><button id="install" hidden>インストール</button><button type="button" id="showGuide" aria-haspopup="dialog" aria-controls="guide">解説</button></header>
 <div class="board">
 <section class="panel instrument-panel"><div class="instrument">
 <svg viewBox="0 0 220 155" aria-label="据え付けの部材">
@@ -91,12 +91,50 @@
 </svg></section>
 </div>
 <footer><output id="timer" aria-label="経過時間">00:00</output><button id="start">据付開始</button><button id="finish" hidden>据付完了</button><button id="showResult" hidden>結果を見る</button></footer>
-<dialog id="result">
-<div class="result-heading"><h2 id="resultTitle" tabindex="-1">据付結果</h2><p id="score"></p></div><p id="errors"></p>
-<button type="button" id="showSetup" hidden>据付状態を見る</button>
-<section id="history" hidden aria-labelledby="historyHeading">
-<h3 id="historyHeading">戦績</h3><p id="historyNotice" hidden></p><div id="historyContent"></div>
+<dialog id="guide" aria-labelledby="guideTitle">
+<div class="guide-heading"><h2 id="guideTitle" tabindex="-1">解説</h2><form method="dialog"><button>閉じる</button></form></div>
+<div class="guide-content">
+<section aria-labelledby="guideSteps">
+<h3 id="guideSteps">据付はこの5ステップ</h3>
+<ol class="guide-steps" role="list">
+<li><i class="guide-step-number" aria-hidden="true"></i><strong>足先を踏み込む</strong><span>鋲を中心に寄せ、三脚の皿を水平に近づけてから踏み込みます。</span></li>
+<li><i class="guide-step-number" aria-hidden="true"></i><strong>脚の長さを整える</strong><span>円形気泡管を見ながら、気泡が中央に来るように脚を伸縮します。</span></li>
+<li><i class="guide-step-number" aria-hidden="true"></i><strong>鋲を真ん中に</strong><span>求心望遠鏡を見ながら、下盤を2本指でずらします。</span></li>
+<li><i class="guide-step-number" aria-hidden="true"></i><strong>上盤を水平に</strong><span>平盤気泡管を見ながら整準ねじを回します。上盤を約90°回し、もう一方向も合わせます。</span></li>
+<li><i class="guide-step-number" aria-hidden="true"></i><strong>最後にもう一度チェック</strong><span>鋲がずれていたら下盤で合わせ直し、締めた後に求心と水平を確認します。</span></li>
+</ol>
 </section>
-<form method="dialog"><button id="retry" value="retry">もう一度</button></form>
+<details class="guide-note">
+<summary>操作のコツ</summary>
+<ul>
+<li>踏み込み前は「円形気泡管」を押している間だけ気泡を見られます。</li>
+<li>下盤は枠内のどこでも2本指で動かせます。指を結ぶ線の向きが変わると下盤も回ります。</li>
+<li>下盤を閉じるか上盤に切り替えると、固定ねじが締まります。下盤だけで鋲に届かないときは脚長の調整に戻ります。</li>
+</ul>
+</details>
+<details class="guide-note">
+<summary>どうしてずれる？</summary>
+<ul>
+<li>踏み込みで各脚の沈み方が変わります。整準ねじ②・③の初期の高さや、下盤を動かして固定ねじを締めたときの傾きも毎回変わります。</li>
+<li>脚を伸縮すると三脚の皿の位置や傾きが変わります。整準ねじを回すと上盤が傾きます。どちらも求心望遠鏡の視線が動きます。</li>
+</ul>
+</details>
+<details class="guide-note">
+<summary>点数と時間</summary>
+<p>求心・水平は各50点。鋲の中心が中丸の縁か外にある場合は0点です。得点があれば1分を基準に毎秒1点を加減します。解説を開いていても時計は進み、2分で時間切れになります。</p>
+</details>
+</div>
 </dialog>
-</main><script type="module" src="./game.js?v=47"></script></body></html>
+<dialog id="result">
+<div class="result-heading"><h2 id="resultTitle" tabindex="-1">据付結果</h2><p id="score"></p></div>
+<dl id="resultBreakdown" hidden>
+<div><dt>時間</dt><dd id="resultTime"></dd><dd class="result-advice" id="adviceTime" hidden></dd></div>
+<div><dt>求心</dt><dd id="resultCentering"></dd><dd class="result-advice" id="adviceCentering" hidden></dd></div>
+<div><dt>水平</dt><dd id="resultLevel"></dd><dd class="result-advice" id="adviceLevel" hidden></dd></div>
+</dl>
+<form method="dialog" class="result-actions"><button id="retry" value="retry">もう一度</button><button type="button" id="showSetup" hidden>据付状態を見る</button></form>
+<details id="history" hidden><summary>戦績を見る</summary>
+<p id="historyNotice" hidden></p><div id="historyContent"></div>
+</details>
+</dialog>
+</main><script type="module" src="./game.js?v=50"></script></body></html>

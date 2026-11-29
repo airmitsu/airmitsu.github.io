@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, screwHeightFromTravel, tightenPlate, plummetScale, centeringScore, horizontalScore, score, timedScore, timeLimit } from './model.mjs?v=47';
-import { createHistory, summarize } from './history.mjs?v=47';
+import { axes, clamp, limits, measure, createGame, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, screwHeightFromTravel, tightenPlate, plummetScale, centeringScore, horizontalScore, levelCorrectionAxis, score, timedScore, timeLimit } from './model.mjs?v=50';
+import { createHistory, summarize } from './history.mjs?v=50';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -576,7 +576,7 @@ function renderHistory() {
   });
   const rounds=stats.recent.map((record,index)=>`<tr><th scope="row">${index===0?'最新':index+1}</th><td>${record.score}</td><td>${formatTime(record.seconds)}</td><td>${record.centering.toFixed(1)}</td><td>${record.angle.toFixed(1)}</td></tr>`);
   target.innerHTML=`<h3>直近 ${stats.recent.length} 回</h3>
-    <p>平均 ${stats.average.toFixed(1)} 点　最新の偏差値 ${stats.latestDeviation.toFixed(1)}</p>
+    <p>平均 ${stats.average.toFixed(1)} 点</p>
     <table><thead><tr><th scope="col">順</th><th scope="col">点数</th><th scope="col">時間</th><th scope="col">求心 mm</th><th scope="col">水平 秒角</th></tr></thead><tbody>${rounds.join('')}</tbody></table>
     <h3>全記録（${history.records.length} 回）</h3>
     <table><thead><tr><th scope="col">項目</th><th scope="col">最高</th><th scope="col">最低</th></tr></thead><tbody>${extremes.join('')}</tbody></table>`;
@@ -596,7 +596,7 @@ function timeExpired(seconds=elapsedSeconds()) {
   $('resultTitle').textContent='時間切れ';
   $('history').hidden=true;
   $('score').textContent='';
-  $('errors').textContent='';
+  $('resultBreakdown').hidden=true;
   render();
   openResult();
   return true;
@@ -614,23 +614,50 @@ $('finish').onclick=()=>{
   $('historyNotice').hidden=saved;
   $('historyNotice').textContent=saved?'':'このブラウザでは戦績を保存できません。ページを閉じるまで表示します。';
   renderHistory();
-  const signed=adjustment>0?`+${adjustment}`:String(adjustment);
   $('resultTitle').textContent='据付結果';
   $('history').hidden=false;
+  $('history').open=false;
   $('score').textContent=`${total} 点`;
-  $('errors').textContent=`据付 ${base} 点　時間 ${signed} 点
-求心のずれ ${reading.centering.toFixed(2)} mm（求心点 ${centeringScore(reading.centering).toFixed(1)} / 50）
-水平の傾き ${reading.angle.toFixed(2)} 秒角（水平点 ${horizontalScore(reading.angle).toFixed(1)} / 50）
-経過時間 ${$('timer').textContent}`;
+  renderResultBreakdown(seconds,adjustment);
   render();
   openResult();
 };
+const levelAdvice={
+  x:'X軸方向に傾いていました。最後に表示した平盤気泡管の向きで気泡を合わせましょう。',
+  y:'Y軸方向に傾いていました。最後の向きから上盤を90°回して気泡を合わせましょう。',
+  both:'X・Yの両方向に傾いていました。上盤を90°回し、両方の向きで気泡を合わせましょう。'
+};
+function setAdvice(id,message) {
+  $(id).textContent=message;
+  $(id).hidden=!message;
+}
+function renderResultBreakdown(seconds,adjustment) {
+  const signed=adjustment>0?`+${adjustment}`:String(adjustment);
+  const centeringPoints=centeringScore(reading.centering);
+  const levelPoints=horizontalScore(reading.angle);
+  $('resultTime').textContent=`${formatTime(seconds)} · ${signed} 点`;
+  $('resultCentering').textContent=`${reading.centering.toFixed(2)} mm · ${centeringPoints.toFixed(1)} / 50 点`;
+  $('resultLevel').textContent=`${reading.angle.toFixed(2)} 秒角 · ${levelPoints.toFixed(1)} / 50 点`;
+  setAdvice('adviceTime',adjustment<0?'次は1分以内の据付を目指しましょう。':'');
+  setAdvice('adviceCentering',centeringPoints===0
+    ?'鋲の中心が許容範囲を外れたため、据付は0点です。下盤で照準の中丸に寄せましょう。'
+    :centeringPoints<=49?'鋲のずれで減点されました。下盤を少しずつ動かし、鋲を中心に寄せましょう。':'');
+  setAdvice('adviceLevel',levelPoints<50?levelAdvice[levelCorrectionAxis(reading.tilt,azimuth)]:'');
+  $('resultBreakdown').hidden=false;
+}
 function openResult() {
+  if($('guide').open) $('guide').close();
   const dialog=$('result');
   dialog.showModal();
   $('resultTitle').focus({preventScroll:true});
   dialog.scrollTop=0;
 }
+$('showGuide').onclick=()=>{
+  const dialog=$('guide');
+  dialog.showModal();
+  dialog.scrollTop=0;
+  $('guideTitle').focus({preventScroll:true});
+};
 $('showSetup').onclick=()=>{
   if(!review) return;
   $('result').close();

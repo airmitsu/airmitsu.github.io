@@ -229,8 +229,10 @@ export function circularBubbleOffset(tilt,placingFeet) {
   return tilt.map(value=>value*radius/magnitude);
 }
 
+const tiltAlong = (tilt,azimuth) => tilt[0]*Math.cos(azimuth)+tilt[1]*Math.sin(azimuth);
+
 export function flatBubbleOffset(tilt,azimuth) {
-  const component=tilt[0]*Math.cos(azimuth)+tilt[1]*Math.sin(azimuth);
+  const component=tiltAlong(tilt,azimuth);
   const angle=Math.asin(clamp(component,-1,1));
   const divisionAngle=plateVialArcsecondsPerDivision*radiansPerArcsecond;
   return clamp(angle/divisionAngle*plateVialDivision,-25,25);
@@ -261,6 +263,14 @@ const plummetFieldRadius=67; // SVG radius of the optical field.
 export const plummetScale=plummetFieldRadius/Math.tan(plummetFieldDegrees*Math.PI/360);
 export function horizontalScore(angle) {
   return 50*clamp((limits.level-angle)/(limits.level-limits.levelTarget),0,1);
+}
+
+export function levelCorrectionAxis(tilt,azimuth) {
+  const x=Math.abs(tiltAlong(tilt,azimuth));
+  const y=Math.abs(tiltAlong(tilt,azimuth+Math.PI/2));
+  const threshold=Math.sin(limits.levelTarget*radiansPerArcsecond);
+  if(x>threshold && y>threshold) return 'both';
+  return x>=y?'x':'y';
 }
 
 export function centeringScore(distanceMm) {
