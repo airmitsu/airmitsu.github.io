@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, screwHeightFromTravel, tightenPlate, plummetScale, centeringScore, horizontalScore, levelCorrectionAxis, score, timedScore, timeLimit } from './model.mjs?v=50';
-import { createHistory, summarize } from './history.mjs?v=50';
+import { axes, clamp, limits, measure, createGame, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, screwHeightFromTravel, tightenPlate, plummetScale, centeringScore, horizontalScore, levelCorrectionAxis, score, timedScore, timeLimit } from './model.mjs?v=51';
+import { createHistory, summarize } from './history.mjs?v=51';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -140,6 +140,7 @@ function render() {
   translate($('mark'),110+reading.projection[0]*plummetScale,77+reading.projection[1]*plummetScale);
   $('centeringBoundary').setAttribute('points',reading.centeringBoundary.map(([x,y])=>
     `${110+x*plummetScale},${77+y*plummetScale}`).join(' '));
+  if(!finished) showLiveScore();
 }
 function legPoint(i) {
   return footPoints[i];
@@ -553,6 +554,14 @@ function elapsedSeconds() {
 function showTime(seconds=elapsedSeconds()) {
   const elapsed=Math.min(timeLimit,seconds);
   $('timer').textContent=formatTime(elapsed);
+  if(!finished) showLiveScore(seconds);
+}
+function showLiveScore(seconds=elapsedSeconds()) {
+  const value=started && seconds<timeLimit
+    ?`${timedScore(score(reading),seconds).total} 点`
+    :'— 点';
+  const display=$('liveScore');
+  if(display.textContent!==value) display.textContent=value;
 }
 function formatTime(seconds) {
   return [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
@@ -618,6 +627,7 @@ $('finish').onclick=()=>{
   $('history').hidden=false;
   $('history').open=false;
   $('score').textContent=`${total} 点`;
+  $('liveScore').textContent=`${total} 点`;
   renderResultBreakdown(seconds,adjustment);
   render();
   openResult();

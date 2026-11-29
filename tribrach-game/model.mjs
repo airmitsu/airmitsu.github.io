@@ -254,8 +254,15 @@ export function screwHeightFromTravel(pixels) {
 
 export function tightenPlate(game,rand=Math.random) {
   const direction=rand()*2*Math.PI;
-  const magnitude=Math.tan((25+rand()*50)*Math.PI/648000);
-  game.clampTilt=[magnitude*Math.cos(direction),magnitude*Math.sin(direction),0];
+  const magnitude=Math.tan((1+rand()*2)*radiansPerArcsecond);
+  const target=[magnitude*Math.cos(direction),magnitude*Math.sin(direction),0];
+  const change=subtract(target,game.clampTilt);
+  const changeLength=norm(change);
+  const maxChange=Math.tan(3*radiansPerArcsecond);
+  // Cap the jump even when successive tightening errors point in opposite directions.
+  game.clampTilt=changeLength>maxChange
+    ?add(game.clampTilt,scale(change,maxChange/changeLength))
+    :target;
   return measure(game);
 }
 

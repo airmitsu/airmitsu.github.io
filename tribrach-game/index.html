@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111f2a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="整準台据付">
-<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=50"><link rel="icon" type="image/png" href="./icon-192.png?v=50"><link rel="apple-touch-icon" href="./icon-192.png?v=50"><link rel="stylesheet" href="./style.css?v=50">
+<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=51"><link rel="icon" type="image/png" href="./icon-192.png?v=51"><link rel="apple-touch-icon" href="./icon-192.png?v=51"><link rel="stylesheet" href="./style.css?v=51">
 </head>
 <body><main>
-<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.50</span></h1><button id="install" hidden>インストール</button><button type="button" id="showGuide" aria-haspopup="dialog" aria-controls="guide">解説</button></header>
+<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.51</span></h1><button id="install" hidden>インストール</button><button type="button" id="showGuide" aria-haspopup="dialog" aria-controls="guide">解説</button></header>
 <div class="board">
 <section class="panel instrument-panel"><div class="instrument">
 <svg viewBox="0 0 220 155" aria-label="据え付けの部材">
@@ -90,7 +90,7 @@
 <g fill="none" stroke="#202020"><circle cx="110" cy="77" r="12" stroke-width="1.5"/><polygon id="centeringBoundary" stroke-width=".7"/></g>
 </svg></section>
 </div>
-<footer><output id="timer" aria-label="経過時間">00:00</output><button id="start">据付開始</button><button id="finish" hidden>据付完了</button><button id="showResult" hidden>結果を見る</button></footer>
+<footer><output id="timer" aria-label="経過時間">00:00</output><div class="live-score"><span>得点</span><strong id="liveScore">— 点</strong></div><button id="start">据付開始</button><button id="finish" hidden>据付完了</button><button id="showResult" hidden>結果を見る</button></footer>
 <dialog id="guide" aria-labelledby="guideTitle">
 <div class="guide-heading"><h2 id="guideTitle" tabindex="-1">解説</h2><form method="dialog"><button>閉じる</button></form></div>
 <div class="guide-content">
@@ -137,4 +137,4 @@
 <p id="historyNotice" hidden></p><div id="historyContent"></div>
 </details>
 </dialog>
-</main><script type="module" src="./game.js?v=50"></script></body></html>
+</main><script type="module" src="./game.js?v=51"></script></body></html>
