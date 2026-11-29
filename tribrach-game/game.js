@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, horizontalScore, score, timedScore, timeLimit } from './model.mjs?v=41';
-import { createHistory, summarize } from './history.mjs?v=41';
+import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, horizontalScore, score, timedScore, timeLimit } from './model.mjs?v=43';
+import { createHistory, summarize } from './history.mjs?v=43';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -112,9 +112,6 @@ function render() {
   visible('lowerPoints',plateView==='lower');
   visible('lowerHint',plateView==='lower');
   visible('slide',Boolean(plateView));
-  for(const grip of $('lowerPoints').children) {
-    grip.classList.toggle('held',[...pointers.values()].some(pointer=>pointer.target===grip));
-  }
   translate($('plate'),game.slide[0]*.6,game.slide[1]*.6);
   $('lowerPoints').setAttribute('transform',`rotate(${game.plateRotation*180/Math.PI} 110 77)`);
   $('upper').setAttribute('transform',`rotate(${(azimuth+game.plateRotation)*180/Math.PI} 110 77)`);
@@ -493,16 +490,15 @@ function bindLowerPlate(svg) {
   svg.addEventListener('pointerdown',event=>{
     if(!started || finished || plateView!=='lower' || event.button!==0 || timeExpired()) return;
     const position=point(event,svg);
-    const target=event.target.closest('[data-grip]');
     const contacts=gripSessions();
     const mouse=event.pointerType==='mouse';
     if(mouse) {
       const center=[110+game.slide[0]*.6,77+game.slide[1]*.6];
       if(contacts.length || Math.hypot(position[0]-center[0],position[1]-center[1])>44) return;
-    } else if(!target || contacts.some(contact=>contact.mouse || contact.target===target)) return;
+    } else if(contacts.length>=2 || contacts.some(contact=>contact.mouse)) return;
     event.preventDefault();
     svg.setPointerCapture(event.pointerId);
-    const session={id:'lower',position,target,mouse};
+    const session={id:'lower',position,mouse};
     pointers.set(event.pointerId,session);
     const origin={slide:game.slide,rotation:game.plateRotation};
     if(mouse) {
@@ -512,7 +508,6 @@ function bindLowerPlate(svg) {
     } else {
       gesture=null;
     }
-    render();
   });
   svg.addEventListener('pointermove',event=>{
     const session=pointers.get(event.pointerId);
@@ -544,7 +539,6 @@ function bindLowerPlate(svg) {
       if(session?.id!=='lower') return;
       pointers.delete(event.pointerId);
       gesture=null;
-      render();
     });
   }
 }

@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111f2a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="整準台据付">
-<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=41"><link rel="icon" type="image/png" href="./icon-192.png?v=41"><link rel="apple-touch-icon" href="./icon-192.png?v=41"><link rel="stylesheet" href="./style.css?v=41">
+<title>整準台据付ゲーム</title><link rel="manifest" href="./manifest.webmanifest?v=43"><link rel="icon" type="image/png" href="./icon-192.png?v=43"><link rel="apple-touch-icon" href="./icon-192.png?v=43"><link rel="stylesheet" href="./style.css?v=43">
 </head>
 <body><main>
-<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.41</span></h1><button id="install" hidden>インストール</button></header>
+<header><h1>整準台据付ゲーム <span id="releaseVersion">v1.43</span></h1><button id="install" hidden>インストール</button></header>
 <div class="board">
 <section class="panel instrument-panel"><div class="instrument">
 <svg viewBox="0 0 220 155" aria-label="据え付けの部材">
@@ -55,19 +55,23 @@
 <button type="button" data-plate="upper" disabled>上盤</button>
 </div></div>
 <svg class="drawing grip" id="slide" viewBox="0 0 220 155" aria-label="整準台の移動面" role="img">
+<rect width="220" height="155" fill="transparent"/>
 <circle cx="110" cy="77" r="72" class="rim"/><circle cx="110" cy="77" r="57" class="hair" stroke-dasharray="3 5"/>
 <g id="plate"><circle cx="110" cy="77" r="44" class="gold"/>
 <g id="lowerPoints">
-<g data-grip="0"><circle cx="86" cy="77" r="21"/><text x="86" y="82" text-anchor="middle">①</text></g>
-<g data-grip="1"><circle cx="134" cy="77" r="21"/><text x="134" y="82" text-anchor="middle">②</text></g>
+<g><circle cx="86" cy="77" r="21"/><text x="86" y="82" text-anchor="middle">①</text></g>
+<g><circle cx="134" cy="77" r="21"/><text x="134" y="82" text-anchor="middle">②</text></g>
 </g>
 <g id="upper">
 <g id="tube" transform="translate(0 -16)"><rect x="77" y="68" width="66" height="18" rx="9" class="rim"/>
 <path d="M100 68v18m20-18v18" class="hair"/>
 <ellipse id="flatBubble" cx="110" cy="77" rx="6" ry="5" class="gold"/></g></g></g>
-<text id="lowerHint" x="110" y="149" text-anchor="middle">2点で移動</text>
+<text id="lowerHint" x="110" y="149" text-anchor="middle">枠内を2本指で操作</text>
 </svg></section>
-<section class="panel" data-color="1"><h2><button class="panel-toggle" data-part="1">三脚</button></h2><div id="legContent">
+<section class="panel" data-color="1"><div class="leg-header">
+<h2><button class="panel-toggle" data-part="1">三脚</button></h2>
+<button type="button" id="lock" hidden>足先を踏み込む</button>
+</div><div id="legContent">
 <svg class="drawing grip" id="legs" viewBox="0 0 220 155" role="img" aria-label="三脚の足先と脚長の操作面"></svg></div></section>
 <section class="panel" data-color="2"><h2><button class="panel-toggle" data-part="2">整準ねじ</button></h2><div id="screwContent">
 <svg class="drawing grip" id="knobs" viewBox="0 0 220 155" role="img" aria-label="3本の整準ねじ"></svg></div></section>
@@ -87,7 +91,7 @@
 </svg></section>
 </div>
 <p id="footPlacementStatus" role="status" hidden>この足先の位置では据付範囲を超えます。足先を動かして鋲を中心に近づけてください。</p>
-<footer><output id="timer" aria-label="経過時間">00:00</output><button id="start">据付開始</button><button id="lock" hidden>足先を踏み込む</button><button id="finish" hidden>据付完了</button><button id="showResult" hidden>結果を見る</button></footer>
+<footer><output id="timer" aria-label="経過時間">00:00</output><button id="start">据付開始</button><button id="finish" hidden>据付完了</button><button id="showResult" hidden>結果を見る</button></footer>
 <dialog id="result">
 <div class="result-heading"><h2 id="resultTitle" tabindex="-1">据付結果</h2><p id="score"></p></div><p id="errors"></p>
 <button type="button" id="showSetup" hidden>据付状態を見る</button>
@@ -96,4 +100,4 @@
 </section>
 <form method="dialog"><button id="retry" value="retry">もう一度</button></form>
 </dialog>
-</main><script type="module" src="./game.js?v=41"></script></body></html>
+</main><script type="module" src="./game.js?v=43"></script></body></html>

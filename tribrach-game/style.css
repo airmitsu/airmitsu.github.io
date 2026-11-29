@@ -23,8 +23,11 @@ main > :is(header,.board,footer,#footPlacementStatus), main button{
 .instrument .part[aria-pressed="true"] .piece{fill:#e34a47;stroke:#8a1c1c}.instrument .part:focus-visible .piece{stroke:#216cb0;stroke-width:3}
 .instrument .part[aria-disabled="true"]{cursor:default}
 .glass,.rim,.gold,.blue,.hair{stroke:var(--ink);stroke-width:1.6}.glass{fill:#deeaf2}.rim{fill:#aab8c2}.gold{fill:#ffe18a}.blue{fill:#6495d5}.hair{fill:none}.drawing text{font:700 13px system-ui;fill:#192a39;pointer-events:none}
+.leg-header{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 6px}
+.leg-header h2{margin:0;white-space:nowrap}
+#lock{font-size:12px;padding:0 5px}
 #legContent,#screwContent{min-height:0}.panel:nth-child(4){min-height:calc((min(660px, 100vw) - 26px) * .352 + 47px)}
-button{font:700 14px system-ui;min-height:44px;border:1px solid #a6b7c2;border-radius:8px;background:white;color:#172a38;padding:0 10px;cursor:pointer}button:focus-visible{outline:3px solid #2c77bb;outline-offset:2px}footer{background:#111f2a;color:white;padding:8px;border-radius:10px;margin-top:8px;position:sticky;bottom:0;z-index:1}#start,#lock,#finish{background:#ffe17e;border-color:#ffe17e;margin-left:auto}#timer{font:700 19px ui-monospace,monospace;letter-spacing:.05em}dialog{width:min(420px,91vw);border:1px solid var(--line);border-radius:14px;padding:20px}dialog::backdrop{background:#111f2aa8}#score{font-size:32px;font-weight:750;margin:12px 0}#errors{white-space:pre-line;line-height:1.65}
+button{font:700 14px system-ui;min-height:44px;border:1px solid #a6b7c2;border-radius:8px;background:white;color:#172a38;padding:0 10px;cursor:pointer}button:focus-visible{outline:3px solid #2c77bb;outline-offset:2px}footer{background:#111f2a;color:white;padding:8px;border-radius:10px;margin-top:8px;position:sticky;bottom:0;z-index:1}#start,#lock,#finish{background:#ffe17e;border-color:#ffe17e}#start,#finish{margin-left:auto}#timer{font:700 19px ui-monospace,monospace;letter-spacing:.05em}dialog{width:min(420px,91vw);border:1px solid var(--line);border-radius:14px;padding:20px}dialog::backdrop{background:#111f2aa8}#score{font-size:32px;font-weight:750;margin:12px 0}#errors{white-space:pre-line;line-height:1.65}
 [hidden]{display:none!important}.off{visibility:hidden;pointer-events:none}
 
 
@@ -40,7 +43,6 @@ button{font:700 14px system-ui;min-height:44px;border:1px solid #a6b7c2;border-r
 .plate-header{display:flex;min-height:30px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:0 5px;gap:0 3px}.plate-header h2{margin:0 4px}.plate-switch{display:flex;gap:3px}.plate-switch button{min-height:25px;padding:0 4px;font-size:12px}
 #lowerPoints circle{fill:#fff5cf;stroke:var(--ink);stroke-width:1}
 #lowerPoints text{font-size:17px}
-#lowerPoints .held circle{fill:#f6c778}
 #lowerHint{font-size:13px}
 
 #history{margin-top:8px;background:#f8fbfc;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px}
