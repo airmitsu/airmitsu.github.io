@@ -208,7 +208,7 @@ export function flatBubbleOffset(tilt,azimuth) {
 }
 
 export function screwHeightChange(angle) {
-  return angle*limits.pitch/(4*Math.PI);
+  return angle*limits.pitch/(8*Math.PI);
 }
 
 export function tightenPlate(game,rand=Math.random) {

@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=36';
-import { createHistory, summarize } from './history.mjs?v=36';
+import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=37';
+import { createHistory, summarize } from './history.mjs?v=37';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -341,29 +341,48 @@ function bind(id,onStart,onMove) {
     pointers.set(event.pointerId,session);
     if(id==='legs') render();
   });
+  const apply=(session,position)=>{
+    onMove(session,position);
+    session.position=position;
+  };
   svg.addEventListener('pointermove',event=>{
     const session=pointers.get(event.pointerId);
     if(!session || session.id!==id || session.setup!==setup || finished || timeExpired()) return;
-    if(session.touch) {
-      const touch=session.touch;
-      const distance=Math.hypot(event.clientX-touch.x,event.clientY-touch.y);
-      if(touch.dragging) {
-        if(distance<2.5) return;
-      } else {
-        const held=event.timeStamp-touch.startedAt>=75;
-        if(distance<(held?5:12)) return;
-        touch.dragging=true;
-      }
-      touch.x=event.clientX;
-      touch.y=event.clientY;
-    }
     const position=point(event,svg);
-    onMove(session,position);
-    session.position=position;
+    if(!session.touch) {
+      apply(session,position);
+      return;
+    }
+    const touch=session.touch;
+    const x=event.clientX,y=event.clientY;
+    if(!touch.dragging) {
+      const held=event.timeStamp-touch.startedAt>=75;
+      if(Math.hypot(x-touch.x,y-touch.y)<(held?5:12)) return;
+      touch.dragging=true;
+    }
+    const sample={x,y,position};
+    touch.pending=sample;
+    // Delay each sample slightly so release jitter can be discarded without
+    // imposing a minimum movement on an active drag.
+    setTimeout(()=>{
+      if(pointers.get(event.pointerId)!==session || finished || timeExpired()) return;
+      touch.x=sample.x;
+      touch.y=sample.y;
+      if(touch.pending===sample) touch.pending=null;
+      apply(session,sample.position);
+    },32);
   });
   for(const end of ['pointerup','pointercancel','lostpointercapture']) {
     svg.addEventListener(end,event=>{
-      if(pointers.delete(event.pointerId) && id==='legs') render();
+      const session=pointers.get(event.pointerId);
+      if(session?.id!==id) return;
+      pointers.delete(event.pointerId);
+      const touch=session.touch;
+      const last=touch?.pending;
+      if(end==='pointerup' && last && !finished && !timeExpired() &&
+        Math.hypot(last.x-touch.x,last.y-touch.y)>=5) {
+        apply(session,last.position);
+      } else if(id==='legs') render();
     });
   }
 }
