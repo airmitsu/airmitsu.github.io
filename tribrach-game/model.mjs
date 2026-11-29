@@ -21,6 +21,13 @@ const nominalHeadHeight = nominalInstrumentHeight-plateHeight-opticOffset;
 const footRadius = 470;
 const footTravel = 55;
 const worldUp = [0,0,1];
+const radiansPerArcsecond = Math.PI/648000;
+// Nikon NPL-322+: 30 arcseconds per 2 mm of plate-vial travel, and a 5° plummet field.
+const plateVialArcsecondsPerDivision = 30;
+const plateVialDivision = 20; // SVG units between the two center lines.
+const plummetFieldDegrees = 5;
+// Touch gearing for precision. The simulated screw advances by limits.pitch mm per turn.
+const screwDegreesPerScreenPixel = .024;
 
 function frame(yaw,pitch,roll) {
   const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -205,7 +212,9 @@ export function circularBubbleOffset(tilt,placingFeet) {
 
 export function flatBubbleOffset(tilt,azimuth) {
   const component=tilt[0]*Math.cos(azimuth)+tilt[1]*Math.sin(azimuth);
-  return clamp(component*420000,-25,25);
+  const angle=Math.asin(clamp(component,-1,1));
+  const divisionAngle=plateVialArcsecondsPerDivision*radiansPerArcsecond;
+  return clamp(angle/divisionAngle*plateVialDivision,-25,25);
 }
 
 export function screwHeightChange(from,to,center,screenScale) {
@@ -214,8 +223,8 @@ export function screwHeightChange(from,to,center,screenScale) {
   const radius=Math.hypot(x,y);
   if(radius===0) return 0;
   const pixels=(x*dy-y*dx)*screenScale/radius;
-  const tiltPerPixel=.2*Math.PI/648000;
-  return pixels*tiltPerPixel*1.5*knobRadius;
+  const turns=pixels*screwDegreesPerScreenPixel/360;
+  return turns*limits.pitch;
 }
 
 export function tightenPlate(game,rand=Math.random) {
@@ -226,7 +235,8 @@ export function tightenPlate(game,rand=Math.random) {
 }
 
 export const innerAngle=10/450;
-export const plummetScale=1500;
+const plummetFieldRadius=67; // SVG radius of the optical field.
+export const plummetScale=plummetFieldRadius/Math.tan(plummetFieldDegrees*Math.PI/360);
 export function horizontalScore(angle) {
   return 50*clamp((limits.level-angle)/(limits.level-limits.levelTarget),0,1);
 }
