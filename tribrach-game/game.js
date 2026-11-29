@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, tightenPlate, score, timedScore, timeLimit } from './model.mjs?v=29';
-import { createHistory, summarize } from './history.mjs?v=29';
+import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, score, timedScore, timeLimit } from './model.mjs?v=30';
+import { createHistory, summarize } from './history.mjs?v=30';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -21,7 +21,7 @@ const footOrigins=[[110,18],[167,99],[53,99]];
 let round=0;
 let footPoints, seatedHead, started, plateView, lastPlate, plateMoved;
 const NS = 'http://www.w3.org/2000/svg';
-let game, reading, active, setup, finished, review, azimuth, startTime;
+let game, reading, active, setup, finished, review, fineScrews, azimuth, startTime;
 let bubbleTilt, bubbleVelocity, animation=0, lastFrame=0;
 const pointers = new Map();
 let installPrompt;
@@ -55,7 +55,7 @@ function newRound() {
   round++;
   for(const index of [1,2]) game.feet[index]=footAt(index,footPoints[index]);
   reading=measure(game);
-  setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=Math.random()*2*Math.PI;
+  setup=true; started=false; finished=false; review=false; fineScrews=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=Math.random()*2*Math.PI;
   stopBubble();
   pointers.clear();
   render();
@@ -81,6 +81,8 @@ function render() {
   $('showSetup').hidden=!review;
   visible('legContent',review || (started && !finished && (setup || active.has(1))));
   visible('screwContent',review || active.has(2));
+  $('fineScrews').hidden=finished || !active.has(2);
+  $('fineScrews').setAttribute('aria-pressed',String(fineScrews));
   visible('bubbleView',review || active.has(3));
   visible('opticView',review || active.has(4));
   for(const button of plateButtons) {
@@ -132,9 +134,7 @@ function footAt(index,point) {
   return initialFoot(index,across,outward);
 }
 function renderFlatBubble() {
-  const [x,y]=bubbleTilt;
-  const component=x*Math.cos(azimuth)+y*Math.sin(azimuth);
-  $('flatBubble').setAttribute('cx',110+clamp(component*25500,-25,25));
+  $('flatBubble').setAttribute('cx',110+flatBubbleOffset(bubbleTilt,azimuth));
 }
 function stopBubble() {
   if(animation) cancelAnimationFrame(animation);
@@ -154,7 +154,7 @@ function advanceBubble(now) {
       bubbleTilt[i]+=bubbleVelocity[i]*dt;
     }
   }
-  if(bubbleTilt.every((value,i)=>Math.abs(value-reading.tilt[i])<.000001 && Math.abs(bubbleVelocity[i])<.00001)) {
+  if(bubbleTilt.every((value,i)=>Math.abs(value-reading.tilt[i])<.0000001 && Math.abs(bubbleVelocity[i])<.000001)) {
     stopBubble();
   } else {
     animation=requestAnimationFrame(advanceBubble);
@@ -340,6 +340,11 @@ bind('legs',position=>{
     update(()=>{game.lengths[index]=clamp(startLength+change,min,max);},()=>{game.lengths[index]=original;});
   }
 });
+$('fineScrews').onclick=()=>{
+  if(!active.has(2) || finished || pointers.size) return;
+  fineScrews=!fineScrews;
+  render();
+};
 bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
 ({index,position:[x,y]},[nextX,nextY])=>{
   if(!active.has(2)) return;
@@ -348,7 +353,7 @@ bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
   const raw=Math.atan2(nextY-cy,nextX-cx)-Math.atan2(y-cy,x-cx);
   const angle=Math.atan2(Math.sin(raw),Math.cos(raw));
   const original=game.screws[index];
-  update(()=>{game.screws[index]=clamp(original+angle*limits.pitch/(2*Math.PI),-limits.screw,limits.screw);},
+  update(()=>{game.screws[index]=clamp(original+screwHeightChange(angle,fineScrews),-limits.screw,limits.screw);},
     ()=>{game.screws[index]=original;},true);
 });
 bind('slide',()=>plateView?0:null,({position:[x,y]},[nextX,nextY])=>{

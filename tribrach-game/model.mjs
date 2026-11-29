@@ -11,7 +11,7 @@ const dot = (a,b) => a.reduce((sum,x,i) => sum+x*b[i],0);
 const cross = ([x,y,z],[u,v,w]) => [y*w-z*v,z*u-x*w,x*v-y*u];
 const norm = v => Math.hypot(...v);
 const unit = v => scale(v,1/norm(v));
-export const limits = { leg: 78, screw: 1.2, slide: 32, pitch: 1, level: 90 };
+export const limits = { leg: 78, screw: 1.2, slide: 32, pitch: 1, level: 2 };
 const hingeRadius = 65;
 const knobRadius = 45;
 const footRadius = 470;
@@ -189,6 +189,15 @@ export function circularBubbleOffset(tilt,placingFeet) {
     ?42*Math.tanh(magnitude*8200/42)
     :14*Math.tanh(magnitude/.003)+28*Math.tanh(magnitude/.13);
   return tilt.map(value=>value*radius/magnitude);
+}
+
+export function flatBubbleOffset(tilt,azimuth) {
+  const component=tilt[0]*Math.cos(azimuth)+tilt[1]*Math.sin(azimuth);
+  return 10*Math.tanh(component/.000024)+15*Math.tanh(component/.0007);
+}
+
+export function screwHeightChange(angle,fine) {
+  return angle*limits.pitch/(2*Math.PI)*(fine?.01:1);
 }
 
 export function tightenPlate(game,rand=Math.random) {

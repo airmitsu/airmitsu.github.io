@@ -42,3 +42,6 @@ button{font:700 14px system-ui;min-height:44px;border:1px solid #a6b7c2;border-r
 #releaseVersion{display:inline-block;font-size:.65em;font-weight:600;white-space:nowrap}
 
 .result-heading{position:sticky;top:0;background:#fff;z-index:1;padding:1px 0 5px}.result-heading h2:focus{outline:none}.result-heading #score{margin:5px 0 0}.result-heading #score:empty{display:none}
+
+#fineScrews{position:absolute;top:3px;right:5px;font-size:12px;min-height:29px;padding:0 6px}
+#fineScrews[aria-pressed="true"]{background:#daf0e3;border-color:#398261;color:#154b35}
