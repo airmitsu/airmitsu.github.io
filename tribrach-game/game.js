@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=35';
-import { createHistory, summarize } from './history.mjs?v=35';
+import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=36';
+import { createHistory, summarize } from './history.mjs?v=36';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -70,7 +70,7 @@ function newRound() {
 }
 function visible(id,on) { $(id).classList.toggle('off',!on); }
 function momentaryBubble() {
-  return started && !finished && (setup || active.has(1)) && active.has(4);
+  return started && setup && !finished && active.has(4);
 }
 function render() {
   const peeking=momentaryBubble() && bubbleHolds.size>0;
@@ -327,6 +327,9 @@ function bind(id,onStart,onMove) {
     event.preventDefault();
     svg.setPointerCapture(event.pointerId);
     const session={id,index,position,setup};
+    if(event.pointerType==='touch' && (id==='legs' || (id==='slide' && plateView==='lower'))) {
+      session.touch={x:event.clientX,y:event.clientY,startedAt:event.timeStamp,dragging:false};
+    }
     if(id==='legs' && !setup) {
       session.origin=position;
       session.startLength=game.lengths[index];
@@ -341,6 +344,19 @@ function bind(id,onStart,onMove) {
   svg.addEventListener('pointermove',event=>{
     const session=pointers.get(event.pointerId);
     if(!session || session.id!==id || session.setup!==setup || finished || timeExpired()) return;
+    if(session.touch) {
+      const touch=session.touch;
+      const distance=Math.hypot(event.clientX-touch.x,event.clientY-touch.y);
+      if(touch.dragging) {
+        if(distance<2.5) return;
+      } else {
+        const held=event.timeStamp-touch.startedAt>=75;
+        if(distance<(held?5:12)) return;
+        touch.dragging=true;
+      }
+      touch.x=event.clientX;
+      touch.y=event.clientY;
+    }
     const position=point(event,svg);
     onMove(session,position);
     session.position=position;
@@ -405,7 +421,12 @@ bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
   update(()=>{game.screws[index]=clamp(original+screwHeightChange(angle),-limits.screw,limits.screw);},
     ()=>{game.screws[index]=original;},true);
 });
-bind('slide',()=>plateView?0:null,({position:[x,y]},[nextX,nextY])=>{
+bind('slide',([x,y])=>{
+  if(!plateView) return null;
+  if(plateView==='upper') return 0;
+  const cx=110+game.slide[0]*.6,cy=77+game.slide[1]*.6;
+  return Math.hypot(x-cx,y-cy)<=42?0:null;
+},({position:[x,y]},[nextX,nextY])=>{
   if(plateView==='upper') {
     const cx=110+game.slide[0]*.6,cy=77+game.slide[1]*.6;
     const nearCenter=Math.min(Math.hypot(x-cx,y-cy),Math.hypot(nextX-cx,nextY-cy))<8;
