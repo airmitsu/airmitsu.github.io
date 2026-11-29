@@ -106,7 +106,8 @@ export function measure(game) {
   const ray=subtract(target,optic), depth=dot(ray,downward);
   const tilt=basis.slice(0,2).map(v=>dot(v,worldUp));
   return {
-    head:pose.slice(0,3), hit, angle: Math.atan2(Math.hypot(...tilt),dot(basis[2],worldUp))*648000/Math.PI,
+    hinges:axes.map(axis=>add(pose.slice(0,3),transform(base,scale(axis,hingeRadius)))),
+    hit, angle: Math.atan2(Math.hypot(...tilt),dot(basis[2],worldUp))*648000/Math.PI,
     tilt, projection: basis.slice(0,2).map(v=>dot(ray,v)/depth),
     centering: norm(subtract(target,hit))
   };
@@ -148,20 +149,13 @@ export function levelLegLengths(game) {
   return supports.map(({runSquared,ground})=>Math.sqrt(runSquared+(z-ground)**2));
 }
 
-export function initialFoot(index,across,outward) {
-  const [x,y]=axes[index];
-  const radius=footRadius+outward*footTravel;
-  const sideways=9*across;
-  return [radius*x-sideways*y,radius*y+sideways*x];
-}
-
 export function createGame(rand=Math.random) {
   const a=rand()*2*Math.PI, slope=.003+rand()*.005;
   const nominal=Math.hypot(footRadius-hingeRadius,nominalHeadHeight);
   const game={
     mark:[0,0],
     slope:[slope*Math.cos(a),slope*Math.sin(a)],
-    feet:[initialFoot(0,0,0)],
+    feet:[scale(axes[0],footRadius).slice(0,2)],
     nominal, lengths:[nominal,nominal,nominal],
     settlement:[0,0,0], clampTilt:[0,0,0], screws:[0,0,0], slide:[0,0]
   };

@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, initialFoot, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=34';
-import { createHistory, summarize } from './history.mjs?v=34';
+import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=35';
+import { createHistory, summarize } from './history.mjs?v=35';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -10,17 +10,17 @@ const partButtons = [...document.querySelectorAll('[data-part]')];
 const plateButtons = [...document.querySelectorAll('[data-plate]')];
 const knobCenters = [[110,34],[55,115],[165,115]];
 const footOffsets=[
-  [[0,7],[0,7]],
-  [[11,5],[-11,5]],
-  [[-9,-8],[9,-8]],
-  [[-5,10],[-8,-6]],
-  [[8,-6],[5,10]]
+  [[15,12],[-15,12]],
+  [[22,8],[22,8]],
+  [[-22,-4],[22,-4]],
+  [[-22,8],[-22,8]],
+  [[-25,-14],[25,-14]]
 ];
 const bounds=[[18,202],[18,137]];
-const footOrigins=[[110,18],[167,99],[53,99]];
-const millimetersPerFootUnit=.82;
+const planOrigin=[110,72];
+const planScale=[.14,.115];
 let round=0;
-let footPoints, seatedHead, started, plateView, lastPlate, plateMoved;
+let footPoints, started, plateView, lastPlate, plateMoved;
 const NS = 'http://www.w3.org/2000/svg';
 let game, reading, active, setup, finished, review, azimuth, startTime;
 let bubbleTilt, bubbleVelocity, animation=0, lastFrame=0;
@@ -54,14 +54,12 @@ knobCenters.forEach(([x,y],i)=>{
 function newRound() {
   game=createGame();
   const offsets=footOffsets[round++ % footOffsets.length];
-  footPoints=footOrigins.map(([x,y],index)=>{
-    if(index===0) return [x,y];
-    const baseRadius=Math.hypot(...initialFoot(index,0,0));
-    const radialShift=Math.hypot(...game.feet[index])-baseRadius;
-    const [dx,dy]=offsets[index-1];
-    return [x+dx,clamp(y+radialShift/millimetersPerFootUnit+dy,...bounds[1])];
+  footPoints=game.feet.map((foot,index)=>{
+    const point=planPoint(foot);
+    return index===0?point:point.map((value,i)=>clamp(value+offsets[index-1][i],...bounds[i]));
   });
-  for(const index of [1,2]) game.feet[index]=footAt(index,footPoints[index]);
+  for(const index of [1,2]) game.feet[index]=footAt(footPoints[index]);
+  $('footPlacementStatus').hidden=true;
   reading=measure(game);
   setup=true; started=false; finished=false; review=false; plateView=null; lastPlate=null; plateMoved=false; active=new Set(); azimuth=Math.random()*2*Math.PI;
   stopBubble();
@@ -109,9 +107,9 @@ function render() {
   visible('slide',Boolean(plateView));
   translate($('plate'),game.slide[0]*.6,game.slide[1]*.6);
   $('upper').setAttribute('transform',`rotate(${azimuth*180/Math.PI} 110 77)`);
-  const [hx,hy]=tripodHeadPoint();
   feetNodes.forEach(({stem,outer,foot,text},i)=>{
     const [x,y]=legPoint(i);
+    const [hx,hy]=planPoint(reading.hinges[i]);
     translate(foot,x,y);
     const extension=(game.lengths[i]-game.nominal)/limits.leg;
     const joint=.59-extension*.31;
@@ -135,18 +133,11 @@ function render() {
 function legPoint(i) {
   return footPoints[i];
 }
-function tripodHeadPoint() {
-  if(setup) return [110,68];
-  const [x,,z]=reading.head;
-  return [110+clamp((x-seatedHead[0])*.08,-16,16),
-    68-clamp((z-seatedHead[2])*.23,-24,24)];
+function planPoint([x,y]) {
+  return [planOrigin[0]+x*planScale[0],planOrigin[1]+y*planScale[1]];
 }
-function footAt(index,point) {
-  const [across,outward]=point.map((v,i)=>{
-    const home=footOrigins[index][i];
-    return i===1?(v-home)*millimetersPerFootUnit/55:(v-home)/Math.max(home-bounds[i][0],bounds[i][1]-home);
-  });
-  return initialFoot(index,across,outward);
+function footAt(point) {
+  return point.map((value,i)=>(value-planOrigin[i])/planScale[i]);
 }
 function renderFlatBubble() {
   $('flatBubble').setAttribute('cx',110+flatBubbleOffset(bubbleTilt,azimuth));
@@ -295,8 +286,12 @@ $('start').onclick=()=>{
 };
 $('lock').onclick=()=>{
   if(!started || !setup || finished || timeExpired()) return;
+  if(!levelLegLengths(game)) {
+    $('footPlacementStatus').hidden=false;
+    return;
+  }
+  $('footPlacementStatus').hidden=true;
   reading=seatFeet(game);
-  seatedHead=reading.head;
   stopBubble();
   setup=false;
   activateTool(1);
@@ -314,8 +309,8 @@ function nearest(position,centers) {
   return distances.indexOf(Math.min(...distances));
 }
 function closestLeg([px,py]) {
-  const [hx,hy]=tripodHeadPoint();
-  const distances=footPoints.map(([fx,fy])=>{
+  const distances=footPoints.map(([fx,fy],i)=>{
+    const [hx,hy]=planPoint(reading.hinges[i]);
     const dx=fx-hx,dy=fy-hy;
     const t=clamp(((px-hx)*dx+(py-hy)*dy)/(dx*dx+dy*dy||1),0,1);
     return Math.hypot(px-hx-t*dx,py-hy-t*dy);
@@ -335,7 +330,7 @@ function bind(id,onStart,onMove) {
     if(id==='legs' && !setup) {
       session.origin=position;
       session.startLength=game.lengths[index];
-      const [hx,hy]=tripodHeadPoint();
+      const [hx,hy]=planPoint(reading.hinges[index]);
       const [fx,fy]=legPoint(index);
       const length=Math.hypot(fx-hx,fy-hy);
       session.direction=length?[(fx-hx)/length,(fy-hy)/length]:axes[index];
@@ -385,7 +380,8 @@ bind('legs',position=>{
     const previousFoot=game.feet[index];
     update(()=>{
       footPoints[index]=next;
-      game.feet[index]=footAt(index,next);
+      game.feet[index]=footAt(next);
+      $('footPlacementStatus').hidden=true;
     },()=>{
       footPoints[index]=before;
       game.feet[index]=previousFoot;
@@ -465,6 +461,7 @@ function renderHistory() {
 function endRound(seconds) {
   showTime(seconds);
   finished=true;
+  $('footPlacementStatus').hidden=true;
   active.clear();
   bubbleHolds.clear();
   closePlate();
