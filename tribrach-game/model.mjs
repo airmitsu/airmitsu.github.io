@@ -11,7 +11,7 @@ const dot = (a,b) => a.reduce((sum,x,i) => sum+x*b[i],0);
 const cross = ([x,y,z],[u,v,w]) => [y*w-z*v,z*u-x*w,x*v-y*u];
 const norm = v => Math.hypot(...v);
 const unit = v => scale(v,1/norm(v));
-export const limits = { leg: 78, screw: 1.2, slide: 32, pitch: 1, level: 2 };
+export const limits = { leg: 78, screw: 1.2, slide: 32, pitch: 1, levelTarget: 2, level: 5 };
 const hingeRadius = 65;
 const knobRadius = 45;
 const plateHeight = 45;
@@ -207,8 +207,14 @@ export function flatBubbleOffset(tilt,azimuth) {
   return clamp(component*420000,-25,25);
 }
 
-export function screwHeightChange(angle) {
-  return angle*limits.pitch/(64*Math.PI);
+export function screwHeightChange(from,to,center,screenScale) {
+  const [dx,dy]=subtract(to,from);
+  const [x,y]=subtract(scale(add(from,to),.5),center);
+  const radius=Math.hypot(x,y);
+  if(radius===0) return 0;
+  const pixels=(x*dy-y*dx)*screenScale/radius;
+  const tiltPerPixel=.2*Math.PI/648000;
+  return pixels*tiltPerPixel*1.5*knobRadius;
 }
 
 export function tightenPlate(game,rand=Math.random) {
@@ -220,11 +226,14 @@ export function tightenPlate(game,rand=Math.random) {
 
 export const innerAngle=10/450;
 export const plummetScale=1500;
+export function horizontalScore(angle) {
+  return 50*clamp((limits.level-angle)/(limits.level-limits.levelTarget),0,1);
+}
+
 export function score(reading) {
   const offCenter=Math.hypot(...reading.projection)/innerAngle;
-  const offLevel=reading.angle/limits.level;
-  if(offCenter>1 || offLevel>1) return 0;
-  return Math.max(1,Math.round(100-50*(offCenter+offLevel)));
+  if(offCenter>1) return 0;
+  return Math.round(50*(1-offCenter)+horizontalScore(reading.angle));
 }
 
 export const timeLimit = 120;

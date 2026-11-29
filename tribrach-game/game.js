@@ -1,5 +1,5 @@
-import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, score, timedScore, timeLimit } from './model.mjs?v=38';
-import { createHistory, summarize } from './history.mjs?v=38';
+import { axes, clamp, limits, measure, createGame, levelLegLengths, seatFeet, circularBubbleOffset, flatBubbleOffset, screwHeightChange, tightenPlate, plummetScale, horizontalScore, score, timedScore, timeLimit } from './model.mjs?v=40';
+import { createHistory, summarize } from './history.mjs?v=40';
 
 const $ = id => document.getElementById(id);
 const history=createHistory({
@@ -8,7 +8,8 @@ const history=createHistory({
 });
 const partButtons = [...document.querySelectorAll('[data-part]')];
 const plateButtons = [...document.querySelectorAll('[data-plate]')];
-const knobCenters = [[110,34],[55,115],[165,115]];
+const knobCenters = [[110,34],[165,115],[55,115]];
+const knobLabels = [1,3,2];
 const footOffsets=[
   [[15,12],[-15,12]],
   [[22,8],[22,8]],
@@ -48,7 +49,7 @@ knobCenters.forEach(([x,y],i)=>{
   const group=svgNode($('knobs'),'g',{});
   svgNode(group,'circle',{cx:x,cy:y,r:26,class:'blue'});
   const label=svgNode(group,'text',{x,y:y+3,'text-anchor':'middle'});
-  label.textContent=String(i+1);
+  label.textContent=String(knobLabels[i]);
 });
 
 function newRound() {
@@ -327,6 +328,10 @@ function bind(id,onStart,onMove) {
     event.preventDefault();
     svg.setPointerCapture(event.pointerId);
     const session={id,index,position,setup};
+    if(id==='knobs') {
+      const matrix=svg.getScreenCTM();
+      session.screenScale=Math.hypot(matrix.a,matrix.b);
+    }
     if(event.pointerType==='touch' && (id==='legs' || (id==='slide' && plateView==='lower'))) {
       session.touch={x:event.clientX,y:event.clientY,startedAt:event.timeStamp,dragging:false};
     }
@@ -430,14 +435,12 @@ bind('legs',position=>{
   }
 });
 bind('knobs',position=>active.has(2)?nearest(position,knobCenters):null,
-({index,position:[x,y]},[nextX,nextY])=>{
+({index,position,screenScale},next)=>{
   if(!active.has(2)) return;
-  const [cx,cy]=knobCenters[index];
-  if(Math.min(Math.hypot(x-cx,y-cy),Math.hypot(nextX-cx,nextY-cy))<5) return;
-  const raw=Math.atan2(nextY-cy,nextX-cx)-Math.atan2(y-cy,x-cx);
-  const angle=Math.atan2(Math.sin(raw),Math.cos(raw));
+  const change=screwHeightChange(position,next,knobCenters[index],screenScale);
+  if(!change) return;
   const original=game.screws[index];
-  update(()=>{game.screws[index]=clamp(original+screwHeightChange(angle),-limits.screw,limits.screw);},
+  update(()=>{game.screws[index]=clamp(original+change,-limits.screw,limits.screw);},
     ()=>{game.screws[index]=original;},true);
 });
 bind('slide',([x,y])=>{
@@ -538,7 +541,7 @@ $('finish').onclick=()=>{
   $('score').textContent=`${total} 点`;
   $('errors').textContent=`据付 ${base} 点　時間 ${signed} 点
 求心のずれ ${reading.centering.toFixed(1)} mm
-水平の傾き ${reading.angle.toFixed(1)} 秒角（許容 ${limits.level} 秒角）
+水平の傾き ${reading.angle.toFixed(2)} 秒角（水平点 ${horizontalScore(reading.angle).toFixed(1)} / 50）
 経過時間 ${$('timer').textContent}`;
   render();
   openResult();
