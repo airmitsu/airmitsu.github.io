@@ -25,6 +25,8 @@ const radiansPerArcsecond = Math.PI/648000;
 // Nikon NPL-322+: 30 arcseconds per 2 mm of plate-vial travel, and a 5° plummet field.
 const plateVialArcsecondsPerDivision = 30;
 const plateVialDivision = 20; // SVG units between the two center lines.
+const plateVialBubbleWidth = 12; // SVG units across the bubble.
+const clampLimitAngle = plateVialBubbleWidth/plateVialDivision*plateVialArcsecondsPerDivision*radiansPerArcsecond;
 const plummetFieldDegrees = 5;
 const centeringLimitMm = 2.5;
 const centeringCircle = Array.from({length:32},(_,index)=>{
@@ -254,15 +256,14 @@ export function screwHeightFromTravel(pixels) {
 
 export function tightenPlate(game,rand=Math.random) {
   const direction=rand()*2*Math.PI;
-  const magnitude=Math.tan((1+rand()*2)*radiansPerArcsecond);
-  const target=[magnitude*Math.cos(direction),magnitude*Math.sin(direction),0];
-  const change=subtract(target,game.clampTilt);
-  const changeLength=norm(change);
-  const maxChange=Math.tan(3*radiansPerArcsecond);
-  // Cap the jump even when successive tightening errors point in opposite directions.
-  game.clampTilt=changeLength>maxChange
-    ?add(game.clampTilt,scale(change,maxChange/changeLength))
-    :target;
+  // Bias each tightening towards a small movement, with a rare one-bubble maximum.
+  const magnitude=Math.tan(clampLimitAngle*rand()**6);
+  const change=[magnitude*Math.cos(direction),magnitude*Math.sin(direction),0];
+  const next=add(game.clampTilt,change);
+  const maxTilt=Math.tan(clampLimitAngle);
+  const nextLength=norm(next);
+  // Keep repeated tightening within the same physical range.
+  game.clampTilt=nextLength>maxTilt?scale(next,maxTilt/nextLength):next;
   return measure(game);
 }
 
