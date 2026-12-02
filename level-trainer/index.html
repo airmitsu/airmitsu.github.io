@@ -484,13 +484,13 @@ function doJudge(){
   draw(Q.H/1000);
 
   var tiltMm=Q.tiltCount!==0?Q.H*(1/Math.cos(Q.tiltCount*Q.tiltStep)-1):0;
-  var up=((Q.H+Q.half)/1000).toFixed(4), md=(Q.H/1000).toFixed(4), lo=((Q.H-Q.half)/1000).toFixed(4);
+  var up=((Q.H+Q.half)/1000).toFixed(3), md=(Q.H/1000).toFixed(3), lo=((Q.H-Q.half)/1000).toFixed(3);
   var mark=function(ok){return ok?'<span class="ok">○</span>':'<span class="ng">×</span>'};
   var html='<table><tr><th></th><th>あなた</th><th>正解</th><th></th></tr>'
    +'<tr><td>距離</td><td>'+Q.userD+' m</td><td>'+Q.Dr+' m</td><td>'+mark(dOK)+'</td></tr>'
-   +'<tr><td>高さ</td><td>'+(hmm/1000).toFixed(4)+' m</td><td>'+md+' m</td><td>'+mark(hOK)+'</td></tr></table>'
+   +'<tr><td>高さ</td><td>'+(hmm/1000).toFixed(3)+' m</td><td>'+md+' m</td><td>'+mark(hOK)+'</td></tr></table>'
    +'<div class="sub" style="margin-top:8px">読み: 上 '+up+' / 中 '+md+' / 下 '+lo+'<br>距離 = ('+up+' − '+lo+') × 100 = '+Q.D.toFixed(1)+' m → 四捨五入 '+Q.Dr+' m<br>許容: 距離 '+(Q.distTol?'±'+Q.distTol+' m':'なし(m単位で一致)')+'、高さ ±'+Q.hTol+' mm</div>'
-   +(tiltMm>0.05?'<div class="sub" style="margin-top:6px">標尺が傾いたままだったため、最小の読みは約+'+tiltMm.toFixed(1)+' mm大きく見えていた</div>':'')
+   +(tiltMm>=0.5?'<div class="sub" style="margin-top:6px">標尺が傾いたままだったため、最小の読みは約+'+Math.round(tiltMm)+' mm大きく見えていた</div>':'')
    +'<div style="margin-top:8px;font-weight:700">タイム '+t.toFixed(1)+' 秒 ／ '+base+' + ボーナス '+bonus+' = <span style="font-size:20px">'+pts+' pt</span></div>'
    +'<button class="primary" id="btnNext" style="width:100%;margin-top:12px">'+(qi>=NQ?'結果を見る':'次の問題')+'</button>';
   $('resPane').innerHTML=html;
