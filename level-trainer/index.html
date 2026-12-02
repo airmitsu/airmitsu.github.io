@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="theme-color" content="#1f6f5c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="レベル練習">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>オートレベル 読み取りトレーニング</title>
+<style>
+html,body{overscroll-behavior:none}
+:root{--bg:#f3f5f2;--card:#fff;--ink:#1c2321;--sub:#5b6660;--line:#d9ddd8;--acc:#1f6f5c;--accink:#fff;--ok:#1f8a4c;--ng:#c0392b;--soft:#e9f1ee}
+@media (prefers-color-scheme:dark){:root{--bg:#131715;--card:#1e2421;--ink:#e8ece9;--sub:#97a39c;--line:#2f3833;--acc:#3fb596;--accink:#06241c;--ok:#4cc27d;--ng:#ff7a6b;--soft:#26302b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:8px 10px 16px}
+h1{font-size:20px;margin:6px 0 4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+.sub{color:var(--sub);font-size:14px}
+.hidden{display:none!important}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 14px}
+button.primary{background:var(--acc);color:var(--accink);border-color:var(--acc);font-weight:700;padding:8px 18px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.lv{display:grid;gap:8px;margin:10px 0}
+.lv label{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer}
+.lv input{accent-color:var(--acc)}
+.lv label.sel{border-color:var(--acc);background:var(--soft)}
+.lv b{min-width:3em}
+.bar{display:flex;justify-content:space-between;align-items:baseline;font-variant-numeric:tabular-nums;font-weight:700}
+.bar .t{font-size:20px}
+#quiz{display:flex;flex-direction:column;height:calc(100dvh - 24px)}
+#scopeBox{flex:1 1 0;min-height:130px;display:flex;justify-content:center;align-items:center;margin:2px 0;overflow:hidden}
+canvas{display:block;border-radius:50%;background:#000}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:4px}
+.pad button{height:var(--padh,44px);font-size:min(32px,calc(var(--padh,44px) * .45));padding:0;font-variant-numeric:tabular-nums;touch-action:manipulation;user-select:none}
+.pad button:active{background:var(--soft)}
+.row input{caret-color:transparent}
+.compact .msg{margin:2px 0;font-size:14px}
+.compact .row{margin:4px 0}
+.msg:empty{display:none}
+.msg{text-align:center;font-weight:700;margin:2px 0;font-size:15px}
+.row{display:flex;gap:8px;align-items:center;margin:4px 0}
+.row input{flex:1;min-width:0;font:inherit;font-size:18px;padding:5px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-variant-numeric:tabular-nums}
+.setrow{display:flex;gap:10px;align-items:center;margin-top:8px}.setrow input{flex:1;accent-color:var(--acc)}
+.dock{position:fixed;left:0;right:0;bottom:0;max-width:560px;margin:0 auto;padding:6px 10px 6px;background:var(--bg);box-shadow:0 -6px 14px rgba(0,0,0,.12);z-index:5}
+.dockhandle{display:flex;align-items:center;gap:8px;padding:8px 6px;margin:-2px 0 6px;border-radius:10px;background:var(--soft);touch-action:none;cursor:ns-resize;user-select:none;font-size:13px;font-weight:700}
+.dockhandle .grip{width:28px;height:6px;border-radius:3px;background:var(--sub);flex:none}
+.dockhandle span.t{flex:1}
+.dockhandle button{padding:5px 10px;font-size:12px;flex:none}
+.padtest{width:100%;font:inherit;font-size:18px;padding:5px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);margin-bottom:4px;caret-color:transparent;font-variant-numeric:tabular-nums}
+#start.padopen{padding-bottom:calc(var(--padh,44px) * 4 + 150px)}
+.menu{display:flex;gap:6px;margin-top:10px}.menu button{flex:1;padding:10px 4px;font-size:14px;font-weight:700}
+.menu button.on{border-color:var(--acc);background:var(--soft)}
+.bottom{display:flex;gap:6px;margin-top:4px;align-items:stretch}
+.side{display:flex;flex-direction:column;gap:4px;width:36%;flex:none}
+.side button{flex:1;padding:0;font-size:16px;font-weight:700;min-height:0;touch-action:manipulation;user-select:none}
+.bottom .pad{flex:1;margin-top:0}
+#scope{touch-action:none;cursor:grab}
+.swrow{display:flex;gap:6px}.swrow button{flex:1;padding:8px 4px}.swrow .primary{flex:1.3}
+.row input.act{border-color:var(--acc);box-shadow:0 0 0 2px var(--soft)}
+.row .ans{flex:none;padding:6px 14px;font-size:16px;font-weight:700}
+.row .u{color:var(--sub)}
+.lock{font-size:14px;color:var(--sub);margin:4px 0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right;font-size:15px}
+td:first-child,th:first-child{text-align:left}
+.ok{color:var(--ok);font-weight:700}.ng{color:var(--ng);font-weight:700}
+.big{font-size:44px;font-weight:800;text-align:center;line-height:1.1}
+.rank{font-size:20px;text-align:center;font-weight:700;margin:6px 0}
+details{margin:8px 0;font-size:14px;color:var(--sub)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<section id="start">
+  <h1>オートレベル 読み取りトレーニング</h1>
+  <div class="sub">標尺の目盛りを読んで、距離と高さを当てよう。</div>
+  <div class="menu">
+    <button data-p="pPad">テンキー調整</button>
+    <button data-p="pLv" id="btnLv">レベル設定</button>
+    <button data-p="pRule">ルール確認</button>
+  </div>
+  <button class="primary" id="btnStart" style="width:100%;margin-top:10px">スタート</button>
+
+  <div class="card hidden" id="pPad">
+    <b>テンキーの高さ</b>
+    <div class="sub">画面の下に、実際のテンキーを出しています。その上のバーを上下にドラッグすると、キーの高さが変わります。キーを押して、押しやすい大きさに合わせてください。クイズ中も同じ高さで出ます。</div>
+    <div class="sub" id="padLiftTxt" style="margin-top:6px;font-weight:700"></div>
+  </div>
+  <div class="card hidden" id="pLv">
+    <b>レベルを選択</b>
+    <div class="lv" id="lvList"></div>
+  </div>
+  <div class="card hidden" id="pRule">
+    <b>ルール</b>
+    <ol class="sub" style="margin:6px 0 0;padding-left:20px;font-size:16px;line-height:1.8">
+      <li>まっすぐにする</li>
+      <li>距離を読む</li>
+      <li>高さを読む(最小値)</li>
+      <li>振るのはいつでもOK。もう一度押すと止まる</li>
+    </ol>
+    <div class="sub" style="margin-top:6px">全5問。正確さと速さで点が付く。</div>
+  </div>
+</section>
+
+<section id="quiz" class="hidden">
+  <div class="bar"><span id="qn">問題 1/5</span><span class="t" id="timer">0.0 s</span><span id="tot">0 pt</span></div>
+  <div id="scopeBox"><canvas id="scope"></canvas></div>
+  <div class="msg" id="phaseMsg"></div>
+
+  <div id="distPane">
+    <div class="row"><span>距離を読んで</span><input id="inDist" type="text" inputmode="none" readonly autocomplete="off"><span class="u">m</span><button class="primary ans" id="btnJudge" disabled>回答</button></div>
+  </div>
+
+  <div id="hPane" class="hidden">
+    
+    <div class="row"><span>高さを読んで</span><input id="inH" type="text" inputmode="none" readonly autocomplete="off"><span class="u">m</span></div>
+  </div>
+
+  <div id="resPane" class="card hidden"></div>
+  <div id="bottom" class="bottom">
+  <div id="side" class="side"><button id="btnL">ちょい右!</button><button id="btnR">ちょい左!</button><button class="primary" id="btnSwing">振って!</button></div>
+  <div id="pad" class="pad">
+    <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+    <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+    <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+    <button data-k=".">.</button><button data-k="0">0</button><button data-k="B">⌫</button>
+  </div>
+  </div>
+</section>
+
+<section id="final" class="hidden">
+  <div class="card">
+    <div class="sub" style="text-align:center" id="fLevel"></div>
+    <div class="big" id="fScore"></div>
+    <div class="rank" id="fRank"></div>
+    <div class="sub" style="text-align:center" id="fSub"></div>
+    <table id="fTable"></table>
+    <div style="display:flex;gap:8px;margin-top:14px">
+      <button class="primary" id="btnAgain" style="flex:1">もう一度</button>
+      <button id="btnMenu" style="flex:1">レベル選択へ</button>
+    </div>
+  </div>
+</section>
+
+</div>
+
+<div id="padDock" class="dock">
+  <div class="dockhandle" id="padHandle"><span class="grip"></span><span class="t">↕ このバーを上下にドラッグして、キーの高さを調整</span><button id="padReset">標準に戻す</button></div>
+  <input id="padTest" class="padtest" type="text" inputmode="none" readonly value="" aria-label="テンキーの試し入力">
+  <div class="bottom"><div class="side"><button type="button" tabindex="-1">ちょい右!</button><button type="button" tabindex="-1">ちょい左!</button><button type="button" class="primary" tabindex="-1">振って!</button></div>
+  <div class="pad" id="padDemo">
+    <button data-d="7">7</button><button data-d="8">8</button><button data-d="9">9</button>
+    <button data-d="4">4</button><button data-d="5">5</button><button data-d="6">6</button>
+    <button data-d="1">1</button><button data-d="2">2</button><button data-d="3">3</button>
+    <button data-d=".">.</button><button data-d="0">0</button><button data-d="B">⌫</button>
+  </div></div>
+</div>
+
+<script>
+(function(){
+'use strict';
+var LEVELS={
+  1:{name:'初級',min:10,max:20,desc:'10〜20m'},
+  2:{name:'中級',min:15,max:35,desc:'15〜35m'},
+  3:{name:'上級',min:25,max:50,desc:'25〜50m'}
+};
+var NQ=5, ALPHA=0.0185, F=880, R=430, CX=F/2, CY=F/2;
+var STAFF_W=0.046;
+
+function $(id){return document.getElementById(id)}
+function randInt(a,b){return a+Math.floor(Math.random()*(b-a+1))}
+function rand(a,b){return a+Math.random()*(b-a)}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
+
+var cv=$('scope'), ctx=cv.getContext('2d');
+cv.width=F; cv.height=F;
+
+var level=1, qi=0, total=0, results=[], state='start', Q=null;
+var phase='D', swinging=false, activeIn='inDist';
+var cdStart=0, goAt=0, tStart=0, swingStart=0, elapsedFinal=0;
+
+/* ---------- start screen ---------- */
+function bestOf(l){var b=parseInt(store('lvtrainer-best-'+l),10);return isNaN(b)?null:b}
+function buildLevels(){
+  var h='';
+  Object.keys(LEVELS).forEach(function(k){
+    var L=LEVELS[k], b=bestOf(k);
+    h+='<label class="'+(+k===level?'sel':'')+'"><input type="radio" name="lv" value="'+k+'"'+(+k===level?' checked':'')+'><b>'+L.name+'</b><span class="sub">距離 '+L.desc+(b!==null?' ／ ベスト '+b+' pt':'')+'</span></label>';
+  });
+  $('lvList').innerHTML=h;
+  $('btnLv').textContent='レベル設定('+LEVELS[level].name+')';
+  Array.prototype.forEach.call(document.querySelectorAll('input[name=lv]'),function(r){
+    r.addEventListener('change',function(){level=+r.value;buildLevels()});
+  });
+}
+function fit(){
+  var b=$('scopeBox');if(!b||b.offsetParent===null)return;
+  var side=Math.floor(Math.min(b.clientWidth,b.clientHeight,620));
+  if(side<100)side=100;
+  cv.style.width=side+'px';cv.style.height=side+'px';
+}
+window.addEventListener('resize',fit);
+if(window.ResizeObserver)new ResizeObserver(fit).observe($('scopeBox'));
+if(window.visualViewport)window.visualViewport.addEventListener('resize',fit);
+function updateDock(){
+  var on=!$('start').classList.contains('hidden')&&!$('pPad').classList.contains('hidden');
+  $('start').classList.toggle('padopen',on);
+  $('padDock').classList.toggle('hidden',!on);
+}
+function openPanel(id){
+  var wasOpen=!$(id).classList.contains('hidden');
+  ['pPad','pLv','pRule'].forEach(function(p){$(p).classList.add('hidden')});
+  Array.prototype.forEach.call(document.querySelectorAll('.menu button'),function(b){b.classList.remove('on')});
+  if(!wasOpen){
+    $(id).classList.remove('hidden');
+    document.querySelector('.menu button[data-p="'+id+'"]').classList.add('on');
+  }
+  updateDock();
+}
+Array.prototype.forEach.call(document.querySelectorAll('.menu button'),function(b){
+  b.addEventListener('click',function(){openPanel(b.getAttribute('data-p'))});
+});
+function show(id){['start','quiz','final'].forEach(function(s){$(s).classList.toggle('hidden',s!==id)});fit();updateDock()}
+
+/* ---------- question ---------- */
+function newQuestion(){
+  var L=LEVELS[level];
+  var k,dt;
+  do{k=randInt(L.min*5,L.max*5);dt=2*k;}while([4,6].indexOf(dt%10)>=0); // 四捨五入が揺れない値だけ
+                                // 距離[0.1m]
+  var D=dt/10;
+  var dmm=dt;                              // スタジア間隔[mm] = D*10
+  var half=dmm/2;
+  var H=randInt(half+100,3800-half);       // 中間線の読み[mm]
+  var lean=rand(2,4)*Math.PI/180*(Math.random()<0.5?-1:1);   // 最初から奥行き方向に傾いている
+  var th=Math.abs(lean)+rand(1.5,2.5)*Math.PI/180;          // 振り幅(鉛直を必ず通る)
+  Q={
+    D:D, dmm:dmm, half:half, H:H,
+    theta:th, lean:lean, T:rand(1.7,2.5),
+    xoff:rand(-0.12,0.12)*F,
+    Dr:Math.round(D),
+    distTol:D<30?0:1,
+    hTol:Math.max(2,Math.round(D/10)),
+    userD:null
+  };
+  Q.tiltStep=rand(0.3,0.5)*Math.PI/180;
+  Q.tiltCount=randInt(1,3)*(Math.random()<0.5?-1:1);
+  Q.xoffM=-(Q.H/1000)*Math.sin(Q.tiltCount*Q.tiltStep)/2+rand(-0.01,0.01); // 傾き修正でのずれが視野内に収まる初期位置
+}
+var aHold=0, swingPh=0;
+function curAngle(){ // 奥行き方向の傾き[rad]
+  if(!swinging)return aHold;
+  var t=(performance.now()-swingStart)/1000;
+  var a=Q.theta*Math.sin(2*Math.PI*t/Q.T+swingPh);
+  var e=Math.min(1,t/0.6);e=e*e*(3-2*e);           // 振り始めをなめらかに
+  return aHold+(a-aHold)*e;
+}
+function curReading(){ // 中間線の読み[m]
+  return (Q.H/1000)/(Math.cos(curAngle())*Math.cos(Q.tiltCount*Q.tiltStep));
+}
+
+/* ---------- drawing ---------- */
+function draw(rc){
+  var s=(2*R)/(Q.D*ALPHA);                 // px per m
+  var xo=Q.xoffM*s+(Q.panM||0)*s;
+  function Y(r){return CY-(r-rc)*s}
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle='#000';ctx.fillRect(0,0,F,F);
+  ctx.save();
+  ctx.beginPath();ctx.arc(CX,CY,R,0,Math.PI*2);ctx.clip();
+
+  // background
+  var g=ctx.createLinearGradient(0,0,0,F);
+  g.addColorStop(0,'#cfe2ee');g.addColorStop(1,'#e6eee6');
+  ctx.fillStyle=g;ctx.fillRect(0,0,F,F);
+  var y0=Y(0);
+  if(y0<F){ctx.fillStyle='#7b8a63';ctx.fillRect(0,Math.max(0,y0),F,F)}
+
+  // staff (実物画像のピクセル計測に基づく。黄色部の幅4.6cm)
+  ctx.save();
+  var py=Y(0);ctx.translate(CX+xo,py);ctx.rotate(Q.tiltCount*Q.tiltStep);ctx.translate(-(CX+xo),-py);
+  var Wp=STAFF_W*s, x0=CX+xo-Wp/2;
+  function X(f){return x0+f*Wp}
+  var yTop=Y(4.0), yBot=Y(0);
+  // 両側のアルミ枠
+  ctx.fillStyle='#e6e7e7';
+  ctx.fillRect(x0-0.0055*s,yTop,0.0055*s,yBot-yTop);
+  ctx.fillRect(x0+Wp,yTop,0.0055*s,yBot-yTop);
+  // 1m単位: 0〜1mが黄、1〜2mがアルミ地、以降交互
+  for(var mI=0;mI<4;mI++){
+    ctx.fillStyle=(mI%2===0)?'#f4ed17':'#b9bdbf';
+    ctx.fillRect(x0,Y(mI+1),Wp,Y(mI)-Y(mI+1)+0.6);
+  }
+  var rLow=rc-(R+10)/s, rHigh=rc+(R+10)/s;
+  // 中央の模様: 5mmセルが4つで2cm周期。上から A(左右とも黒) / B(右だけ黒) / C(左だけ黒) / 白
+  var jLo=Math.max(0,Math.floor(rLow/0.005)), jHi=Math.min(799,Math.ceil(rHigh/0.005));
+  ctx.fillStyle='#231a0f';
+  for(var j=jLo;j<=jHi;j++){
+    var md=j%4, yA=Y((j+1)*0.005), hh=Y(j*0.005)-yA+0.6;
+    if(md===3||md===1) ctx.fillRect(X(0.43),yA,0.185*Wp,hh);     // 左列
+    if(md===3||md===2) ctx.fillRect(X(0.614),yA,0.168*Wp,hh);    // 右列
+  }
+  // 10cmごとの線: ブロック上端から左へ出る2mmのライン
+  var cLo=Math.max(0,Math.floor(rLow*100)), cHi=Math.min(400,Math.ceil(rHigh*100));
+  for(var Lf=Math.max(10,Math.floor(cLo/10)*10);Lf<=Math.min(390,cHi+10);Lf+=10){
+    ctx.fillRect(X(0.34),Y(Lf/100),0.10*Wp,Math.max(1.2,0.0021*s));
+  }
+  // 中央の赤い細線
+  ctx.strokeStyle='#c0262b';ctx.lineWidth=Math.max(1.3,0.0008*s);
+  ctx.beginPath();ctx.moveTo(X(0.50),yTop);ctx.lineTo(X(0.50),yBot);ctx.stroke();
+
+  // 右側: cm数字(線の少し下から。2桁は右寄せ、3桁は左へ張り出す)
+  var fs=0.0072*s;
+  if(fs>=6){
+    ctx.textAlign='center';ctx.textBaseline='alphabetic';
+    ctx.font='700 '+fs+'px sans-serif';ctx.fillStyle='#161008';
+    for(var c=Math.max(1,cLo);c<=Math.min(399,cHi);c++){
+      ctx.save();
+      ctx.translate(X(c>=100?0.865:0.90),Y(c/100)+0.0052*s);
+      ctx.scale(0.70,1);
+      ctx.fillText(String(c),0,0);
+      ctx.restore();
+    }
+  }
+  // 10cmごと: 黒い大きなdm数字(5はV、線から5cm分)/ メートル線は赤いメートル数字 / 赤丸(m個) / x5に赤三角
+  function bigDigit(ch,col,yT){
+    var Hh=0.05*s, xc=X(0.165);
+    ctx.fillStyle=col;
+    if(ch==='1'){ctx.fillRect(xc-0.05*Wp,yT,0.10*Wp,Hh);return}
+    ctx.save();
+    ctx.font='600 '+(Hh/0.72)+'px sans-serif';
+    ctx.textAlign='center';ctx.textBaseline='alphabetic';
+    ctx.translate(xc,yT+Hh);ctx.scale(0.33,1);
+    ctx.fillText(ch,0,0);
+    ctx.restore();
+  }
+  for(var L=Math.max(10,Math.floor(cLo/10)*10);L<=Math.min(390,cHi+10);L+=10){
+    var yl=Y(L/100), mm=Math.floor(L/100), dd=(L/10)%10;
+    if(L%100===0) bigDigit(String(mm),'#d32f2f',yl);
+    else bigDigit(dd===5?'V':String(dd),'#231a0f',yl);
+    if(mm>=1){
+      ctx.fillStyle='#d32f2f';
+      var dr=0.0028*s, dy=yl-0.008*s, xs=X(0.18);
+      var pts=[];
+      if(mm===1)pts=[[0,0]];
+      else if(mm===2)pts=[[-0.4,0],[0.4,0]];
+      else pts=[[0,-0.5],[-0.5,0.4],[0.5,0.4]];
+      pts.forEach(function(p){ctx.beginPath();ctx.arc(xs+p[0]*0.07*Wp,dy+p[1]*0.007*s,dr,0,Math.PI*2);ctx.fill()});
+    }
+  }
+  for(var T=Math.max(5,Math.floor(cLo/10)*10+5);T<=Math.min(395,cHi);T+=10){
+    var yt=Y(T/100);
+    ctx.fillStyle='#d32f2f';ctx.beginPath();
+    ctx.moveTo(X(0.34),yt);ctx.lineTo(X(0.43),yt);ctx.lineTo(X(0.34),yt+0.0038*s);ctx.closePath();ctx.fill();
+  }
+  ctx.strokeStyle='rgba(0,0,0,.5)';ctx.lineWidth=1.2;
+  ctx.strokeRect(x0,yTop,Wp,yBot-yTop);
+  ctx.restore();
+
+  // reticle
+  var dp=(Q.dmm/1000)*s/2;
+  ctx.strokeStyle='#ff2a1f';ctx.lineWidth=5;
+  ctx.beginPath();
+  ctx.moveTo(CX-R,CY);ctx.lineTo(CX+R,CY);       // 中間線
+  ctx.moveTo(CX,CY-R);ctx.lineTo(CX,CY+R);       // 縦線
+  var sl=0.3*R;
+  ctx.moveTo(CX-sl,CY-dp);ctx.lineTo(CX+sl,CY-dp); // 上
+  ctx.moveTo(CX-sl,CY+dp);ctx.lineTo(CX+sl,CY+dp); // 下
+  ctx.stroke();
+
+  // vignette
+  var vg=ctx.createRadialGradient(CX,CY,R*0.85,CX,CY,R);
+  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,0,.45)');
+  ctx.fillStyle=vg;ctx.fillRect(0,0,F,F);
+  ctx.restore();
+}
+
+/* ---------- loop ---------- */
+function drawCount(txt){
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle='#000';ctx.fillRect(0,0,F,F);
+  var g=ctx.createRadialGradient(CX,CY,50,CX,CY,R);
+  g.addColorStop(0,'#2f3a36');g.addColorStop(1,'#101514');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(CX,CY,R,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.font='bold '+(txt.length>1?170:360)+'px sans-serif';
+  ctx.fillText(txt,CX,CY);
+}
+function loop(){
+  if(state==='count'){
+    var ce=(performance.now()-cdStart)/1000;
+    if(ce<0.9)drawCount('3');else if(ce<1.8)drawCount('2');else if(ce<2.7)drawCount('1');
+    else{
+      state='dist';tStart=performance.now();goAt=tStart;
+      $('phaseMsg').textContent='';
+    }
+  }
+  if(state==='dist'||state==='swing'){
+    var t=(performance.now()-tStart)/1000;
+    $('timer').textContent=t.toFixed(1)+' s';
+    draw(curReading());
+    if(performance.now()-goAt<700){
+      ctx.setTransform(1,0,0,1,0,0);
+      ctx.fillStyle='rgba(0,0,0,.35)';ctx.fillRect(CX-330,CY-130,660,260);
+      ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.font='bold 170px sans-serif';ctx.fillText('スタート!',CX,CY);
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- flow ---------- */
+function parseNum(s){var v=parseFloat(String(s).trim().replace(',','.'));return isFinite(v)?v:NaN}
+
+function startGame(){
+  qi=0;total=0;results=[];
+  $('tot').textContent='0 pt';
+  nextQuestion();
+  show('quiz');
+}
+function nextQuestion(){
+  newQuestion();
+  qi++;
+  $('qn').textContent='問題 '+qi+'/'+NQ;
+  $('inDist').value='';$('inH').value='';
+  $('btnJudge').disabled=true;$('btnJudge').textContent='回答';$('distPane').firstElementChild.appendChild($('btnJudge'));phase='D';swinging=false;aHold=Q.lean;$('btnSwing').textContent='振って!';setActive('inDist');
+  $('distPane').classList.remove('hidden');
+  $('hPane').classList.add('hidden');
+  $('resPane').classList.add('hidden');
+  state='count';
+  cdStart=performance.now();
+  $('timer').textContent='0.0 s';
+  $('phaseMsg').textContent='';
+  $('bottom').classList.remove('hidden');Q.panM=0;
+}
+function doSwing(){ // 振って/止めて(いつでも切替可)
+  if(state!=='dist')return;
+  if(swinging){aHold=curAngle();swinging=false;}   // 止めたらその角度のまま
+  else{swinging=true;swingStart=performance.now();swingPh=Math.asin(Math.max(-1,Math.min(1,aHold/Q.theta)));}
+  $('btnSwing').textContent=swinging?'止めて!':'振って!';
+}
+function setActive(id){
+  activeIn=id;
+  $('inDist').classList.toggle('act',id==='inDist');
+  $('inH').classList.toggle('act',id==='inH');
+}
+function checkReady(){$('btnJudge').disabled=isNaN(parseNum($(phase==='D'?'inDist':'inH').value))}
+function confirmDist(){
+  var d=parseNum($('inDist').value);
+  if(isNaN(d)||state!=='dist')return;
+  Q.userD=d;phase='H';
+  $('distPane').classList.add('hidden');
+  $('hPane').classList.remove('hidden');
+  $('hPane').querySelector('.row').appendChild($('btnJudge'));$('btnJudge').disabled=true;
+  $('phaseMsg').textContent='';
+  setActive('inH');
+}
+function onMain(){phase==='D'?confirmDist():doJudge()}
+function doJudge(){
+  var hv=parseNum($('inH').value);
+  if(isNaN(hv)||state!=='dist'||phase!=='H')return;
+  swinging=false;
+  var t=(performance.now()-tStart)/1000;
+  state='result';
+  $('bottom').classList.add('hidden');$('distPane').classList.add('hidden');$('hPane').classList.add('hidden');
+  $('timer').textContent=t.toFixed(1)+' s';
+  var hmm=hv>=10?hv:hv*1000;               // 10以上はmm入力とみなす
+  var dOK=Math.abs(Q.userD-Q.Dr)<=Q.distTol+1e-9;
+  var hOK=Math.abs(hmm-Q.H)<=Q.hTol+1e-9;
+  var base=(dOK?40:0)+(hOK?60:0);
+  var bonus=(dOK&&hOK)?Math.round(100*clamp((90-t)/75,0,1)):0;
+  var pts=base+bonus;
+  total+=pts;
+  results.push({D:Q.D,H:Q.H,dOK:dOK,hOK:hOK,t:t,pts:pts});
+  $('tot').textContent=total+' pt';
+  draw(Q.H/1000);
+
+  var tiltMm=Q.tiltCount!==0?Q.H*(1/Math.cos(Q.tiltCount*Q.tiltStep)-1):0;
+  var up=((Q.H+Q.half)/1000).toFixed(3), md=(Q.H/1000).toFixed(3), lo=((Q.H-Q.half)/1000).toFixed(3);
+  var mark=function(ok){return ok?'<span class="ok">○</span>':'<span class="ng">×</span>'};
+  var html='<table><tr><th></th><th>あなた</th><th>正解</th><th></th></tr>'
+   +'<tr><td>距離</td><td>'+Q.userD+' m</td><td>'+Q.Dr+' m</td><td>'+mark(dOK)+'</td></tr>'
+   +'<tr><td>高さ</td><td>'+(hmm/1000).toFixed(3)+' m</td><td>'+md+' m</td><td>'+mark(hOK)+'</td></tr></table>'
+   +'<div class="sub" style="margin-top:8px">読み: 上 '+up+' / 中 '+md+' / 下 '+lo+'<br>距離 = ('+up+' − '+lo+') × 100 = '+Q.D.toFixed(1)+' m → 四捨五入 '+Q.Dr+' m<br>許容: 距離 '+(Q.distTol?'±'+Q.distTol+' m':'なし(m単位で一致)')+'、高さ ±'+Q.hTol+' mm</div>'
+   +(tiltMm>0.05?'<div class="sub" style="margin-top:6px">標尺が傾いたままだったため、最小の読みは約+'+tiltMm.toFixed(1)+' mm大きく見えていた</div>':'')
+   +'<div style="margin-top:8px;font-weight:700">タイム '+t.toFixed(1)+' 秒 ／ '+base+' + ボーナス '+bonus+' = <span style="font-size:20px">'+pts+' pt</span></div>'
+   +'<button class="primary" id="btnNext" style="width:100%;margin-top:12px">'+(qi>=NQ?'結果を見る':'次の問題')+'</button>';
+  $('resPane').innerHTML=html;
+  $('resPane').classList.remove('hidden');
+  $('phaseMsg').textContent=(dOK&&hOK)?'正解!':(dOK||hOK)?'惜しい!':'残念…';
+  $('btnNext').addEventListener('click',function(){qi>=NQ?finish():nextQuestion()});
+}
+function rankOf(p){return p>=800?['S','測量マスター']:p>=600?['A','即戦力']:p>=400?['B','いい感じ']:p>=200?['C','もう少し']:['D','要練習']}
+function finish(){
+  state='final';
+  var key='lvtrainer-best-'+level, prev=bestOf(level), nb=prev===null||total>prev;
+  if(nb)store(key,String(total));
+  var r=rankOf(total);
+  var ok=results.filter(function(x){return x.dOK&&x.hOK}).length;
+  var avg=results.reduce(function(a,x){return a+x.t},0)/results.length;
+  $('fLevel').textContent=LEVELS[level].name+'(距離 '+LEVELS[level].desc+')';
+  $('fScore').textContent=total+' pt';
+  $('fRank').textContent='ランク '+r[0]+'(' + r[1] + ')';
+  $('fSub').textContent='両方正解 '+ok+'/'+NQ+' ／ 平均 '+avg.toFixed(1)+' 秒'+(nb?' ／ ベスト更新!':'');
+  var h='<tr><th>#</th><th>距離</th><th>高さ</th><th>時間</th><th>点</th></tr>';
+  results.forEach(function(x,i){
+    h+='<tr><td>'+(i+1)+'</td><td>'+(x.dOK?'○':'×')+'</td><td>'+(x.hOK?'○':'×')+'</td><td>'+x.t.toFixed(1)+'s</td><td>'+x.pts+'</td></tr>';
+  });
+  $('fTable').innerHTML=h;
+  show('final');
+}
+
+/* ---------- events ---------- */
+$('btnStart').addEventListener('click',startGame);
+$('btnAgain').addEventListener('click',startGame);
+$('btnMenu').addEventListener('click',function(){state='start';buildLevels();show('start')});
+$('btnSwing').addEventListener('click',doSwing);
+function nudge(dir){ // dir=+1: ちょい左(持つ人の左=画面の右へ倒す=時計回り)。画面の左側のボタンが「ちょい右」
+  if(state!=='dist')return;
+  Q.tiltCount+=dir;
+  }
+$('btnL').addEventListener('click',function(){nudge(-1)});
+$('btnR').addEventListener('click',function(){nudge(1)});
+$('btnJudge').addEventListener('click',onMain);
+(function(){ // レンズ内ドラッグで視野を左右に動かす
+  var d=null;
+  cv.addEventListener('pointerdown',function(e){if(state!=='dist')return;d={x:e.clientX,m:Q.panM||0};try{cv.setPointerCapture(e.pointerId)}catch(_){}});
+  cv.addEventListener('pointermove',function(e){
+    if(!d)return;
+    var s=(2*R)/(Q.D*ALPHA), k=F/cv.getBoundingClientRect().width;
+    var m=d.m+(e.clientX-d.x)*k/s, lim=R*1.1/s;
+    Q.panM=Math.max(-lim,Math.min(lim,m));
+  });
+  function up(){d=null}
+  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+})();
+$('inDist').addEventListener('input',checkReady);
+$('inH').addEventListener('input',checkReady);
+function target(){return state==='dist'?$(activeIn):null}
+function press(k){
+  var t=target();if(!t)return;
+  var v=t.value;
+  if(k==='B')v=v.slice(0,-1);
+  else if(k==='.'){if(activeIn==='inH'&&v.indexOf('.')<0&&v.length>0)v+='.'}
+  else if(v.length<(activeIn==='inDist'?3:7))v+=k;
+  t.value=v;
+  t.dispatchEvent(new Event('input'));
+}
+Array.prototype.forEach.call(document.querySelectorAll('#pad button'),function(b){
+  b.addEventListener('click',function(){press(b.getAttribute('data-k'))});
+});
+document.addEventListener('keydown',function(e){
+  if(e.key>='0'&&e.key<='9')press(e.key);
+  else if(e.key==='.'||e.key===',')press('.');
+  else if(e.key==='Backspace')press('B');
+  else if(e.key==='Enter'){
+    if(!$('btnJudge').disabled)onMain();
+  }
+});
+
+var DEFAULT_PADH=44, padH=DEFAULT_PADH;
+function setPadH(v,save){
+  v=Math.max(0,Math.min(v,window.innerHeight/4));   // 物理的に不可能な範囲(負・画面超え)だけ止める
+  padH=v;
+  document.documentElement.style.setProperty('--padh',v+'px');
+  $('padLiftTxt').textContent='いまのキーの高さ: '+Math.round(v)+' px';
+  fit();
+  if(save!==false)store('lvtrainer-padh',String(v));
+}
+var drag=null, handle=$('padHandle');
+handle.addEventListener('pointerdown',function(e){
+  if(e.target.id==='padReset')return;
+  drag={y:e.clientY,h:padH};
+  try{handle.setPointerCapture(e.pointerId)}catch(x){}
+  e.preventDefault();
+});
+handle.addEventListener('pointermove',function(e){
+  if(!drag)return;
+  setPadH(drag.h+(drag.y-e.clientY)/4);          // バーの移動量を4段のキーに等分
+});
+['pointerup','pointercancel'].forEach(function(n){handle.addEventListener(n,function(){drag=null})});
+$('padReset').addEventListener('click',function(){setPadH(DEFAULT_PADH)});
+Array.prototype.forEach.call(document.querySelectorAll('#padDemo button'),function(b){
+  b.addEventListener('click',function(){
+    var k=b.getAttribute('data-d'),t=$('padTest'),v=t.value;
+    if(k==='B')v=v.slice(0,-1);else if(k==='.'){if(v.indexOf('.')<0&&v.length>0)v+='.'}else if(v.length<7)v+=k;
+    t.value=v;
+  });
+});
+var savedH=parseFloat(store('lvtrainer-padh'));
+setPadH(isNaN(savedH)?DEFAULT_PADH:savedH,false);
+
+buildLevels();
+updateDock();
+requestAnimationFrame(loop);
+})();
+</script>
+<script>
+try{if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js')}catch(_){}
+</script>
+</body>
+</html>
