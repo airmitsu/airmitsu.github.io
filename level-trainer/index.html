@@ -239,7 +239,7 @@ function newQuestion(){
   var D=dt/10;
   var dmm=dt;                              // スタジア間隔[mm] = D*10
   var half=dmm/2;
-  var H=randInt(half+100,3800-half);       // 中間線の読み[mm]
+  var H=randInt((half+100)*10,(3800-half)*10)/10;   // 中間線の読み[mm] 0.1mm単位
   var lean=rand(2,4)*Math.PI/180*(Math.random()<0.5?-1:1);   // 最初から奥行き方向に傾いている
   var th=Math.abs(lean)+rand(1.5,2.5)*Math.PI/180;          // 振り幅(鉛直を必ず通る)
   Q={
@@ -484,11 +484,11 @@ function doJudge(){
   draw(Q.H/1000);
 
   var tiltMm=Q.tiltCount!==0?Q.H*(1/Math.cos(Q.tiltCount*Q.tiltStep)-1):0;
-  var up=((Q.H+Q.half)/1000).toFixed(3), md=(Q.H/1000).toFixed(3), lo=((Q.H-Q.half)/1000).toFixed(3);
+  var up=((Q.H+Q.half)/1000).toFixed(4), md=(Q.H/1000).toFixed(4), lo=((Q.H-Q.half)/1000).toFixed(4);
   var mark=function(ok){return ok?'<span class="ok">○</span>':'<span class="ng">×</span>'};
   var html='<table><tr><th></th><th>あなた</th><th>正解</th><th></th></tr>'
    +'<tr><td>距離</td><td>'+Q.userD+' m</td><td>'+Q.Dr+' m</td><td>'+mark(dOK)+'</td></tr>'
-   +'<tr><td>高さ</td><td>'+(hmm/1000).toFixed(3)+' m</td><td>'+md+' m</td><td>'+mark(hOK)+'</td></tr></table>'
+   +'<tr><td>高さ</td><td>'+(hmm/1000).toFixed(4)+' m</td><td>'+md+' m</td><td>'+mark(hOK)+'</td></tr></table>'
    +'<div class="sub" style="margin-top:8px">読み: 上 '+up+' / 中 '+md+' / 下 '+lo+'<br>距離 = ('+up+' − '+lo+') × 100 = '+Q.D.toFixed(1)+' m → 四捨五入 '+Q.Dr+' m<br>許容: 距離 '+(Q.distTol?'±'+Q.distTol+' m':'なし(m単位で一致)')+'、高さ ±'+Q.hTol+' mm</div>'
    +(tiltMm>0.05?'<div class="sub" style="margin-top:6px">標尺が傾いたままだったため、最小の読みは約+'+tiltMm.toFixed(1)+' mm大きく見えていた</div>':'')
    +'<div style="margin-top:8px;font-weight:700">タイム '+t.toFixed(1)+' 秒 ／ '+base+' + ボーナス '+bonus+' = <span style="font-size:20px">'+pts+' pt</span></div>'
