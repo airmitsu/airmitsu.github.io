@@ -457,9 +457,11 @@ async function main() {
       mesh.position.y = -0.02;
       fills.add(mesh);
     });
+    const full = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(-S, -S), new THREE.Vector2(S, -S), new THREE.Vector2(S, S), new THREE.Vector2(-S, S)])), areaMat); // 底板を外したあとは、全面が机
+    full.rotation.x = -Math.PI / 2; full.position.y = -0.03; full.visible = false; fills.add(full);
     fills.visible = $('showGround').checked;
     scene.add(fills);
-    state.frame = { body, pbody, liftW: true, liftP: true, group, holeGroup, fills, plateGroup, lift: 0, lifting: false, gone: false, carried: false, loops: loopsCm, open: openCm, depth, cut, S };
+    state.frame = { full, body, pbody, liftW: true, liftP: true, group, holeGroup, fills, plateGroup, lift: 0, lifting: false, gone: false, carried: false, loops: loopsCm, open: openCm, depth, cut, S };
     makePlate(state.frame);
     const nseg = makeWalls(state.frame);
     applyWallOpacity();
@@ -704,7 +706,7 @@ async function main() {
   function holeDown(e) {
     const f = state.frame;
     if (!f) return;
-    if (f.carried || f.gone) { lidMsg('枠を外し始めたあとは変更できません。「外す前に戻す」を押してね。'); return; }
+    if (f.carried || f.gone) { lidMsg('持ち上げ始めたあとは変更できません。「外す前に戻す」を押してね。'); return; }
     const g = groundAt(e.clientX, e.clientY);
     if (!g) return;
     let best = -1, bd = -1;
@@ -847,7 +849,7 @@ async function main() {
   window.__sync = syncSize;
   const adjust = () => {
     const f = state.frame;
-    if (f && (f.carried || f.gone)) { toast('枠を外し始めたあとは調整できません。「外す前に戻す」を押してね。'); syncSize(); return false; }
+    if (f && (f.carried || f.gone)) { toast('持ち上げ始めたあとは調整できません。「外す前に戻す」を押してね。'); syncSize(); return false; }
     return true;
   };
   const rebuildKeep = () => { buildFrame(true); for (const c of all) c.body.wakeUp(); syncSize(); };
@@ -861,7 +863,7 @@ async function main() {
   $('wallh').addEventListener('change', () => {
     const v = parseFloat($('wallh').value);
     if (!(v > 0)) return;
-    if (state.frame && (state.frame.carried || state.frame.gone)) { toast('枠を外し始めたあとは調整できません。'); return; }
+    if (state.frame && (state.frame.carried || state.frame.gone)) { toast('持ち上げ始めたあとは調整できません。'); return; }
     state.wallH = v;
     const f = state.frame;
     if (!f) buildFrame(); else if (!f.gone) makeWalls(f);
@@ -881,7 +883,7 @@ async function main() {
   $('shakeBtn').addEventListener('click', () => {
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
-    if (!f || f.gone || f.carried || f.lifting || f.shake) { toast(f && (f.gone || f.carried) ? '枠を外し始めたあとは使えません。' : 'いまは使えません。'); return; }
+    if (!f || f.gone || f.carried || f.lifting || f.shake) { toast(f && (f.gone || f.carried) ? '持ち上げ始めたあとは使えません。' : 'いまは使えません。'); return; }
     f.shake = { t: 0, phase: 0, x: 0, y: 0, z: 0 };
     makeWalls(f);
     $('shakeBtn').disabled = true;
@@ -893,7 +895,7 @@ async function main() {
     if (!f || f.gone || f.shake) return;
     if (!f.lifting && !f.carried) {
       if (!$('liftFrame').checked && !$('liftPlate').checked) { toast('持ち上げるものを選んでください。'); return; }
-      f.liftW = $('liftFrame').checked; f.liftP = $('liftPlate').checked;
+      f.liftW = $('liftFrame').checked; f.liftP = $('liftPlate').checked; f.full.visible = f.liftP;
       $('liftFrame').disabled = $('liftPlate').disabled = true;
       state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; });
       $('restoreBtn').disabled = false; f.carried = true;
@@ -1072,7 +1074,7 @@ async function main() {
   function finishLift(f, w, p) {
     if (w && f.body) { world.removeRigidBody(f.body); f.body = null; f.group.visible = f.holeGroup.visible = false; }
     if (p && f.pbody) { world.removeRigidBody(f.pbody); f.pbody = null; f.plateGroup.visible = false; }
-    f.liftW = w; f.liftP = p; f.gone = true; f.lifting = false;
+    f.liftW = w; f.liftP = p; f.gone = true; f.lifting = false; f.full.visible = p;
     $('liftBtn').textContent = liftDoneText(w, p); $('liftBtn').disabled = true;
     $('liftFrame').checked = w; $('liftPlate').checked = p; $('liftFrame').disabled = $('liftPlate').disabled = true;
     return liftDoneText(w, p);
