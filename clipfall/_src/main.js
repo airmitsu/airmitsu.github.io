@@ -651,6 +651,7 @@ async function main() {
   $('preciseOn').addEventListener('change', () => {
     const on = $('preciseOn').checked;
     state.precise = on;
+    controls.enabled = !on;
     for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, on ? 'hi' : 'lo');
     if (on) { modeBefore = state.mode; state.bulk = null; if (state.frame) state.frame.lifting = false; setMode('camera'); toast('印刷チェックです。見るだけで、置く・消す・外す操作はできません。'); }
     else { setMode(modeBefore === 'camera' ? 'throw' : modeBefore); state.dirtyAll = true; }
@@ -920,7 +921,7 @@ async function main() {
     camera.position.set(0, top ? d : d * 0.85, top ? 0.001 : d * 0.7);
     controls.update();
   };
-  const viewFrom = (vx, vz) => { // カメラを置く側(東=+x, 北=-z)。0,0 は真上。斜めは俯角60度
+  const viewFrom = (vx, vz) => { if (state.precise) { toast('印刷チェックの間は視点を動かせません。'); return; } // カメラを置く側(東=+x, 北=-z)。0,0 は真上。斜めは俯角60度
     const R = state.R || 15;
     const d = Math.max(R * 2.6, 36) * (40 / camera.fov);
     controls.target.set(0, 0, 0);
@@ -1276,7 +1277,7 @@ async function main() {
   window.__pc = {
     load: loadDXFText, count: () => all.length, setMode,
     spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
-    lift: () => { state.frame.lifting = true; }, state, all,
+    lift: () => { state.frame.lifting = true; }, state, all, camera,
     stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
     saveNow, snapshot, applySnapshot,
   };
