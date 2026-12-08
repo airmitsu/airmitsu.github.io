@@ -10,7 +10,7 @@ button,select{font-size:15px;padding:8px 12px;border-radius:8px;border:0;backgro
 button.g{background:#48484a}button.r{background:#d70015}button:disabled{opacity:.4}
 #stage{position:relative;max-width:900px;margin:auto}
 video,#setup{width:100%;display:block;background:#000}
-#setup{display:none;touch-action:manipulation}
+#setup{display:none;touch-action:none}
 #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
 #st{padding:8px 12px;font-size:17px;font-weight:bold}
 #panel{padding:4px 12px}
@@ -25,6 +25,7 @@ small{color:#aaa}
 <header>
 <button id="bStart">カメラ開始</button>
 <button id="bCorner" class="g" disabled>① 枠(4隅)を設定</button>
+<button id="bUndo" class="g" style="display:none">1点戻す</button>
 <button id="bAuto" disabled>② 自動撮影 ON</button>
 <button id="bShot" class="g" disabled>手動撮影</button>
 <label style="margin:0" class="g">
@@ -70,7 +71,7 @@ $('fFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const i=new Image
 let pts=[],snap=null;
 function showSetup(){
  const [w,h]=srcSize();setup.width=w;setup.height=h;snap=document.createElement('canvas');snap.width=w;snap.height=h;snap.getContext('2d').drawImage(srcEl(),0,0,w,h);
- video.style.display='none';setup.style.display='block';pts=[];drawSetup();
+ video.style.display='none';setup.style.display='block';$('bUndo').style.display='inline-block';pts=[];drawSetup();
  st.textContent='左上→右上→右下→左下の順にタップ(本の見開きの外周)';setup.scrollIntoView({block:'nearest'});
 }
 function drawSetup(){
@@ -79,13 +80,15 @@ function drawSetup(){
  c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));if(pts.length==4)c.closePath();c.stroke();
  pts.forEach((p,i)=>{c.beginPath();c.arc(p[0],p[1],w/160,0,7);c.fill()});
 }
+$('bUndo').onclick=()=>{pts.pop();drawSetup();st.textContent=pts.length+'/4 点目まで'};
 $('bCorner').onclick=()=>{if(mode==='video'&&setup.style.display==='block'){video.style.display='block';setup.style.display='none';st.textContent='設定を取り消しました';return}showSetup()};
-setup.onclick=e=>{
- if(pts.length>=4)return;const r=setup.getBoundingClientRect();
+setup.onpointerdown=e=>{
+ e.preventDefault();if(pts.length>=4)return;const r=setup.getBoundingClientRect();
  pts.push([(e.clientX-r.left)*setup.width/r.width,(e.clientY-r.top)*setup.height/r.height]);drawSetup();
+ if(pts.length<4)st.textContent=pts.length+'/4 点目まで。次: '+['右上','右下','左下'][pts.length-1];
  if(pts.length==4){corners={p:pts,w:setup.width,h:setup.height};try{localStorage.setItem('bk_corners',JSON.stringify(corners))}catch(_){}
   if(mode==='video'){video.style.display='block';setup.style.display='none'}
-  st.textContent='枠を保存しました。②で自動撮影';}
+  $('bUndo').style.display='none';st.textContent='枠を保存しました。②で自動撮影';}
 };
 function solve(A,b){const n=8;for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}const x=Array(n);for(let i=n-1;i>=0;i--){let s=b[i];for(let c=i+1;c<n;c++)s-=A[i][c]*x[c];x[i]=s/A[i][i]}return x}
 function homography(W,H,q){const d=[[0,0],[W,0],[W,H],[0,H]],A=[],b=[];for(let i=0;i<4;i++){const[x,y]=d[i],[u,v]=q[i];A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v)}return solve(A,b)}
