@@ -1052,8 +1052,8 @@ async function main() {
     if (k.phase === 0) {
       const w = k.t, a = 1.4 * Math.min(1, w / 0.15);
       k.x = a * Math.sin(w * 2 * Math.PI * 9); k.z = a * Math.sin(w * 2 * Math.PI * 11 + 1); k.y = 0.35 * a * (1 + Math.sin(w * 2 * Math.PI * 13));
-      if (w > 2.2) { k.phase = 1; k.t = 0; k.x = k.z = k.y = 0; }
-    } else if (k.t > 1.6) {
+      if (w > 1.6) { k.phase = 1; k.t = 0; k.x = k.z = k.y = 0; }
+    } else if (k.t > 1.2) {
       const H = state.wallH, stray = all.filter((c) => { const p = c.body.translation(); return !inArea(p.x, p.z) || p.y > H; });
       for (const c of stray) removeClip(c);
       f.shake = null; makeWalls(f);
