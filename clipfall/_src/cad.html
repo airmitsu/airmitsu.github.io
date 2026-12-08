@@ -177,7 +177,7 @@ function msg(t,ms){flash=t;clearTimeout(flashT);flashT=setTimeout(()=>{flash='';
 function hint(){
   if(pending)return pending.text;
   switch(tool){
-    case'select':return'クリックで選択、ドラッグで範囲選択(右→左は交差)、Shiftで追加。Deleteで削除。';
+    case'select':return'クリックで選択、ドラッグで範囲選択(枠に触れたものを選択)、Shiftで追加。Deleteで削除。';
     case'line':return dr&&dr.pts&&dr.pts.length?'次の点をクリック。始点で閉じる / ダブルクリック・Enterで終了 / Escで取消':'始点をクリック';
     case'arc':return dr&&dr.pts&&dr.pts.length?`円弧: ${dr.pts.length+1}/3 点目(始点→通過点→終点)`:'円弧: 始点をクリック(3点)';
     case'ell':return'ドラッグで枠を描くと楕円(Shiftで正円)';
@@ -265,7 +265,7 @@ function segHitsRect(a,b,r){const inside=p=>p.x>=r.x0&&p.x<=r.x1&&p.y>=r.y0&&p.y
   const c=[{x:r.x0,y:r.y0},{x:r.x1,y:r.y0},{x:r.x1,y:r.y1},{x:r.x0,y:r.y1}];for(let i=0;i<4;i++)if(segInt(a,b,c[i],c[(i+1)%4]))return true;return false}
 function finishBox(d){
   const p0=Wd(d.x0,d.y0),p1=Wd(d.x1,d.y1);const r={x0:Math.min(p0.x,p1.x),x1:Math.max(p0.x,p1.x),y0:Math.min(p0.y,p1.y),y1:Math.max(p0.y,p1.y)};
-  const crossing=d.x1<d.x0;
+  const crossing=true; // 枠掛け(枠に触れたものを選ぶ)
   for(const it of items){const b=bboxOf([it]);if(!b)continue;
     if(!crossing){if(b.x0>=r.x0&&b.x1<=r.x1&&b.y0>=r.y0&&b.y1<=r.y1)sel.add(it.id)}
     else{let hit=false;eachEdge(geom(it),(a,bb)=>{if(!hit&&segHitsRect(a,bb,r))hit=true});if(hit)sel.add(it.id)}}
@@ -821,7 +821,7 @@ function render(){
     ctx.setLineDash([])}
   if(showOpen){for(const p of openEnds()){const q=S(p);ctx.beginPath();ctx.arc(q.x,q.y,7,0,TAU);ctx.strokeStyle='#ef4444';ctx.lineWidth=2.5;ctx.stroke()}}
   if(['line','arc','ell','select'].includes(tool)&&cur.kind&&!drag){const q=S(cur);ctx.beginPath();ctx.arc(q.x,q.y,5,0,TAU);ctx.strokeStyle=cur.kind==='始点'?'#16a34a':'#f59e0b';ctx.lineWidth=2.5;ctx.stroke()}
-  if(drag&&drag.t==='box'&&drag.moved){ctx.strokeStyle='#2563eb';ctx.fillStyle='rgba(37,99,235,.08)';ctx.lineWidth=1;ctx.setLineDash(drag.x1<drag.x0?[5,4]:[]);ctx.beginPath();ctx.rect(drag.x0,drag.y0,drag.x1-drag.x0,drag.y1-drag.y0);ctx.fill();ctx.stroke();ctx.setLineDash([])}
+  if(drag&&drag.t==='box'&&drag.moved){ctx.strokeStyle='#2563eb';ctx.fillStyle='rgba(37,99,235,.08)';ctx.lineWidth=1;ctx.setLineDash([5,4]);ctx.beginPath();ctx.rect(drag.x0,drag.y0,drag.x1-drag.x0,drag.y1-drag.y0);ctx.fill();ctx.stroke();ctx.setLineDash([])}
 }
 
 /* ---------- 円・楕円 ---------- */

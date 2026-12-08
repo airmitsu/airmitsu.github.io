@@ -353,6 +353,18 @@ async function main() {
     }
   }
   const areaMat = new THREE.MeshBasicMaterial({ color: 0xe8d9b5, toneMapped: false, side: THREE.DoubleSide });
+  // くりぬき部分は、フォトショップの透明部分のような市松模様で表示する(書き出しのときだけ、机の色)
+  const checkTex = (() => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 64, 64);
+    g.fillStyle = '#cccccc'; g.fillRect(0, 0, 32, 32); g.fillRect(32, 32, 32, 32);
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.5, 0.5); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return t;
+  })();
+  areaMat.map = checkTex; areaMat.color.set(0xffffff);
+  let areaHex = '#e8d9b5';
   const holeTex = new THREE.CanvasTexture(document.createElement('canvas'));
   holeTex.wrapS = holeTex.wrapT = THREE.RepeatWrapping;
   holeTex.repeat.set(0.4, 0.4);
@@ -868,7 +880,7 @@ async function main() {
   $('toggle').addEventListener('click', () => { $('panel').classList.toggle('closed'); $('toggle').classList.toggle('on', !$('panel').classList.contains('closed')); });
 
   // ---- 色分け・表示 ----
-  const paintArea = () => areaMat.color.set($('areaColor').value);
+  const paintArea = () => { areaHex = $('areaColor').value; };
   $('areaColor').addEventListener('input', paintArea);
   $('showGround').addEventListener('change', () => { if (state.frame) state.frame.fills.visible = $('showGround').checked; });
   paintArea(); paintHole('#999999');
@@ -931,6 +943,7 @@ async function main() {
       if (!$('outFrame').checked) { f.group.visible = false; f.holeGroup.visible = false; }
       f.fills.visible = $('outGround').checked;
     }
+    if ($('outGround').checked) { areaMat.map = null; areaMat.color.set(areaHex); areaMat.needsUpdate = true; }
     floor.visible = $('outShadow').checked && $('shadowOn').checked;
     if (f && !f.gone) f.plateGroup.visible = $('outLid').checked;
     for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, 'hi');
@@ -947,6 +960,7 @@ async function main() {
       $('preview').style.display = 'flex';
     }, 'image/png');
     // 元に戻す
+    areaMat.map = checkTex; areaMat.color.set(0xffffff); areaMat.needsUpdate = true;
     ring.visible = keep.ring;
     if (f) { f.group.visible = keep.fr; f.holeGroup.visible = keep.ho; f.fills.visible = keep.fi; }
     floor.visible = keep.sh;
