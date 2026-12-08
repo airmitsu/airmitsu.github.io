@@ -993,12 +993,26 @@ async function main() {
     renderer.setSize(W, H, false);
     renderer.render(scene, camera);
     for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, state.precise ? 'hi' : 'lo');
-    canvas.toBlob((blob) => {
+    // 写っているものの外枠で切り抜く(透明な余白を除く)
+    let outCv = canvas, cw = W, ch = H;
+    try {
+      const t = document.createElement('canvas'); t.width = W; t.height = H;
+      const tc = t.getContext('2d', { willReadFrequently: true }); tc.drawImage(canvas, 0, 0);
+      const d = tc.getImageData(0, 0, W, H).data;
+      let x0 = W, y0 = H, x1 = -1, y1 = -1;
+      for (let y = 0; y < H; y++) { const row = y * W * 4; for (let x = 0; x < W; x++) if (d[row + x * 4 + 3] > 2) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+      if (x1 >= x0 && y1 >= y0) {
+        cw = x1 - x0 + 1; ch = y1 - y0 + 1;
+        outCv = document.createElement('canvas'); outCv.width = cw; outCv.height = ch;
+        outCv.getContext('2d').drawImage(t, x0, y0, cw, ch, 0, 0, cw, ch);
+      }
+    } catch (e) { outCv = canvas; cw = W; ch = H; }
+    outCv.toBlob((blob) => {
       if (!blob) { $('msg').textContent = '画像を作れませんでした(サイズを小さくしてみて)。'; $('msg').style.display = 'block'; return; }
       if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
       lastBlob = blob; lastBlobUrl = URL.createObjectURL(blob);
       $('pvImg').src = lastBlobUrl;
-      $('pvInfo').textContent = `${W} × ${H} px / 背景透過PNG`;
+      $('pvInfo').textContent = `${cw} × ${ch} px / 背景透過PNG(外枠で切り抜き)`;
       $('preview').style.display = 'flex';
     }, 'image/png');
     // 元に戻す
