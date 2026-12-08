@@ -138,6 +138,7 @@ async function main() {
   state.kind = Object.keys(KINDS)[0];
   $('kindSel').innerHTML = Object.keys(KINDS).map((id) => `<option value="${id}">${KINDS[id].name}</option>`).join('');
   state.taps = [];
+  state.liftTick = 0;
   const entries = []; // 色
   const all = []; // 全クリップ
   let entrySeq = 0;
@@ -185,6 +186,7 @@ async function main() {
       world.createCollider(cd.setFriction(K.friction).setRestitution(0.05).setDensity(K.density), rb);
     }
     const c = { body: rb, entry, kind, mesh, arr, idx: arr.length, gi: all.length, x: pos.x, y: pos.y, z: pos.z, speed: 0, synced: false, t0: performance.now() };
+    if (state.frame && state.frame.carried) { c.carried = !inArea(pos.x, pos.z); c.y0 = pos.y; }
     arr.push(c); all.push(c);
     mesh.count = arr.length;
     return c;
@@ -859,7 +861,7 @@ async function main() {
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
     if (!f || f.gone) return;
-    if (!f.lifting && !f.carried) { state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; }); $('restoreBtn').disabled = false; f.carried = true; for (const c of all) c.carried = !inArea(c.x, c.z); }
+    if (!f.lifting && !f.carried) { state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; }); $('restoreBtn').disabled = false; f.carried = true; for (const c of all) { c.carried = !inArea(c.x, c.z); c.y0 = c.y; } }
     f.lifting = !f.lifting;
     $('liftBtn').textContent = f.lifting ? '一時停止' : '枠と容器の底板をそっと外す';
   });
@@ -1011,6 +1013,7 @@ async function main() {
     if (f && f.lifting && !f.gone) {
       const sp = liftSpeed();
       f.lift += sp * PHYS_DT;
+      if (++state.liftTick % 8 === 0) for (const c of all) { if (!c.carried && c.y0 !== undefined && c.body.translation().y > c.y0 + 0.5) c.carried = true; } // 枠に引っかかって上がったものも、いっしょに取り除く
       f.body.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
       if (f.lift > (parseFloat($('wallh').value) || state.wallH || 6) * 1.5) {
         const stray = all.filter((c) => c.carried);
