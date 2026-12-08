@@ -411,7 +411,23 @@ async function main() {
     state.R = R;
 
     // 入れ子の深さ: 0=くりぬき(枠の内側), 1=中抜き(底板が残る島), 2=くりぬき...
-    const depth = loopsCm.map((l, i) => loopsCm.reduce((n, m, j) => n + (j !== i && pipPts(m, l[0][0], l[0][1]) ? 1 : 0), 0));
+    const innerPt = (l) => { // 面の内側すれすれの点(頂点そのものは隣の面の境界上で判定がぶれる)
+      let ar = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; ar += p[0] * q[1] - q[0] * p[1]; }
+      const sg = ar >= 0 ? 1 : -1; let best = null;
+      for (let i = 0; i < l.length; i++) {
+        const p0 = l[(i + l.length - 1) % l.length], p = l[i], p1 = l[(i + 1) % l.length];
+        const e1 = [p[0] - p0[0], p[1] - p0[1]], e2 = [p1[0] - p[0], p1[1] - p[1]];
+        const l1 = Math.hypot(e1[0], e1[1]), l2 = Math.hypot(e2[0], e2[1]);
+        if (l1 < 1e-9 || l2 < 1e-9) continue;
+        const n1 = [-sg * e1[1] / l1, sg * e1[0] / l1], n2 = [-sg * e2[1] / l2, sg * e2[0] / l2];
+        const bx = n1[0] + n2[0], by = n1[1] + n2[1], bl = Math.hypot(bx, by);
+        if (bl < 0.2) continue;
+        const eps = Math.min(l1, l2) * 0.02;
+        return [p[0] + bx / bl * eps, p[1] + by / bl * eps];
+      }
+      return l[0];
+    };
+    const depth = loopsCm.map((l, i) => { const q = innerPt(l); return loopsCm.reduce((n, m, j) => n + (j !== i && pipPts(m, q[0], q[1]) ? 1 : 0), 0); });
 
     const cut = loopsCm.map((_, i) => (state.cut[i] === undefined ? depth[i] % 2 === 0 : state.cut[i]));
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
