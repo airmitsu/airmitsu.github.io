@@ -297,7 +297,7 @@ async function main() {
       pc.holes.forEach((h) => sh.holes.push(new THREE.Path(h.map((p) => new THREE.Vector2(p[0], -p[1])))));
       const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: LID_T, bevelEnabled: false }), lidMat);
       mesh.rotation.x = -Math.PI / 2;
-      mesh.castShadow = true; mesh.receiveShadow = true;
+      mesh.castShadow = true; mesh.receiveShadow = $('shadowOn').checked;
       f.plateGroup.add(mesh);
     }
   }
@@ -312,7 +312,7 @@ async function main() {
   // 壁の作り直し(クリップはそのまま。壁高の変更にも使う)
   function makeWalls(f) {
     const H = state.wallH, T = 0.3;
-    const PH = $('contain').checked ? Math.max(H, 100) : H; // 当たり判定の高さ(見た目はH)
+    const PH = $('contain').checked && !(f.shake) ? Math.max(H, 100) : H; // 当たり判定の高さ(見た目はH)
     if (f.body) while (f.body.numColliders() > 0) world.removeCollider(f.body.collider(0), true);
     const WA = { pos: [], line: [] }, WH = { pos: [], line: [] };
     let nseg = 0;
@@ -878,10 +878,19 @@ async function main() {
     $('restoreBtn').disabled = true;
     toast('外す前の状態に戻しました。');
   });
+  $('shakeBtn').addEventListener('click', () => {
+    if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
+    const f = state.frame;
+    if (!f || f.gone || f.carried || f.lifting || f.shake) { toast(f && (f.gone || f.carried) ? '枠を外し始めたあとは使えません。' : 'いまは使えません。'); return; }
+    f.shake = { t: 0, phase: 0, x: 0, y: 0, z: 0 };
+    makeWalls(f);
+    $('shakeBtn').disabled = true;
+    for (const c of all) c.body.wakeUp();
+  });
   $('liftBtn').addEventListener('click', () => {
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
-    if (!f || f.gone) return;
+    if (!f || f.gone || f.shake) return;
     if (!f.lifting && !f.carried) {
       if (!$('liftFrame').checked && !$('liftPlate').checked) { toast('持ち上げるものを選んでください。'); return; }
       f.liftW = $('liftFrame').checked; f.liftP = $('liftPlate').checked;
@@ -922,6 +931,7 @@ async function main() {
     sun.castShadow = g || me;
     floor.visible = g;
     for (const e of entries) for (const m of Object.values(e.meshes)) m.receiveShadow = me;
+    if (state.frame) state.frame.plateGroup.traverse((o) => { if (o.isMesh) o.receiveShadow = g; });
     for (const e of entries) e.mat.needsUpdate = true;
     lidMat.needsUpdate = true;
   }
@@ -1036,6 +1046,28 @@ async function main() {
   // ---------- ループ ----------
   const m4 = new THREE.Matrix4(), vp = new THREE.Vector3(), vq = new THREE.Quaternion(), vs = new THREE.Vector3(1, 1, 1);
   let last = performance.now(), acc = 0, fpsT = 0, fpsN = 0;
+  // ふるいおとす: 枠と底板を上下左右に激しくゆらして、枠より高い分を落とす
+  function shakeStep(f) {
+    const k = f.shake; k.t += PHYS_DT;
+    if (k.phase === 0) {
+      const w = k.t, a = 1.4 * Math.min(1, w / 0.15);
+      k.x = a * Math.sin(w * 2 * Math.PI * 9); k.z = a * Math.sin(w * 2 * Math.PI * 11 + 1); k.y = 0.35 * a * (1 + Math.sin(w * 2 * Math.PI * 13));
+      if (w > 2.2) { k.phase = 1; k.t = 0; k.x = k.z = k.y = 0; }
+    } else if (k.t > 1.6) {
+      const H = state.wallH, stray = all.filter((c) => { const p = c.body.translation(); return !inArea(p.x, p.z) || p.y > H; });
+      for (const c of stray) removeClip(c);
+      f.shake = null; makeWalls(f);
+      if (f.body) f.body.setNextKinematicTranslation({ x: 0, y: 0, z: 0 });
+      if (f.pbody) f.pbody.setNextKinematicTranslation({ x: 0, y: 0, z: 0 });
+      for (const c of all) c.body.wakeUp();
+      $('shakeBtn').disabled = false;
+      toast(`ふるいおとしました(${stray.length}個)。`);
+      return;
+    }
+    if (f.body) f.body.setNextKinematicTranslation({ x: k.x, y: k.y, z: k.z });
+    if (f.pbody) f.pbody.setNextKinematicTranslation({ x: k.x, y: k.y, z: k.z });
+    if (++state.liftTick % 8 === 0) for (const c of all) c.body.wakeUp();
+  }
   const liftDoneText = (w, p) => (w && p ? '枠と容器の底板は外れました' : w ? '枠は外れました' : '容器の底板は外れました');
   function finishLift(f, w, p) {
     if (w && f.body) { world.removeRigidBody(f.body); f.body = null; f.group.visible = f.holeGroup.visible = false; }
@@ -1047,6 +1079,7 @@ async function main() {
   }
   function stepPhysics() {
     const f = state.frame;
+    if (f && f.shake) shakeStep(f);
     if (f && f.lifting && !f.gone) {
       const sp = liftSpeed();
       f.lift += sp * PHYS_DT;
@@ -1076,6 +1109,8 @@ async function main() {
     if (acc > PHYS_DT) acc = 0;
     const f = state.frame;
     if (f) {
+      if (f.shake) { const k = f.shake; for (const g of [f.group, f.holeGroup, f.plateGroup]) g.position.set(k.x, k.y, k.z); }
+      else if (!f.lifting && !f.gone && f.group.position.x !== 0) for (const g of [f.group, f.holeGroup, f.plateGroup]) g.position.set(0, 0, 0);
       if (f.liftW && f.group.visible) { f.group.position.y = f.lift; f.holeGroup.position.y = f.lift; }
       if (f.liftP && f.plateGroup.visible) f.plateGroup.position.y = f.lift;
     }
