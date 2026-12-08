@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>本の自動撮影 v0.5</title>
+<title>本の自動撮影 v0.6</title>
 <meta name="theme-color" content="#1c1c1e">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -49,7 +49,7 @@ small{color:#aaa}
 <button id="bSet" class="g">設定</button>
 </div>
 <div id="mSet" class="modal"><div class="pan">
-<div class="row"><b>設定 v0.5</b><button class="cl g">閉じる</button></div>
+<div class="row"><b>設定 v0.6</b><button class="cl g">閉じる</button></div>
 <div id="meter"><i id="mf"></i><i id="mkB"></i><i id="mkS"></i></div>
 <small>緑=いまの動き / 赤線=動き検知 / 黄線=静止の幅 (現在 <span id="dv">-</span>)</small>
 <label>見開きの縦横比 <select id="ratio"><option value="1.414">A4見開き(420×297)</option><option value="1.4">A5見開き(296×210)</option><option value="1.5">文庫見開き(約3:2)</option><option value="0.707">片面A4縦</option></select></label>
@@ -108,31 +108,43 @@ setup.onpointerdown=e=>{
 };
 function solve(A,b){const n=8;for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}const x=Array(n);for(let i=n-1;i>=0;i--){let s=b[i];for(let c=i+1;c<n;c++)s-=A[i][c]*x[c];x[i]=s/A[i][i]}return x}
 function homography(W,H,q){const d=[[0,0],[W,0],[W,H],[0,H]],A=[],b=[];for(let i=0;i<4;i++){const[x,y]=d[i],[u,v]=q[i];A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v)}return solve(A,b)}
-async function capture(){
- if(busy||!corners)return;busy=true;
- try{
-  const [sw,sh]=srcSize(),c=document.createElement('canvas');c.width=sw;c.height=sh;
-  const cx=c.getContext('2d');cx.drawImage(srcEl(),0,0,sw,sh);
-  const sd=cx.getImageData(0,0,sw,sh).data,k=sw/corners.w;
-  const q=corners.p.map(p=>[p[0]*k,p[1]*k]);
-  const ratio=parseFloat($('ratio').value),W=2400,H=Math.round(W/ratio);
-  const m=homography(W,H,q),o=document.createElement('canvas');o.width=W;o.height=H;
-  const ox=o.getContext('2d'),od=ox.createImageData(W,H),D=od.data;
-  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-   const z=m[6]*x+m[7]*y+1,u=(m[0]*x+m[1]*y+m[2])/z,v=(m[3]*x+m[4]*y+m[5])/z;
-   const i=(y*W+x)*4;
-   if(u<0||v<0||u>=sw-1||v>=sh-1){D[i]=D[i+1]=D[i+2]=255;D[i+3]=255;continue}
-   const x0=u|0,y0=v|0,fx=u-x0,fy=v-y0,a=(y0*sw+x0)*4,bb=a+sw*4;
-   for(let ch=0;ch<3;ch++)D[i+ch]=(sd[a+ch]*(1-fx)+sd[a+4+ch]*fx)*(1-fy)+(sd[bb+ch]*(1-fx)+sd[bb+4+ch]*fx)*fy;
-   D[i+3]=255;
-  }
-  ox.putImageData(od,0,0);
-  if($('cFlat').checked)flatten(o);
-  const blob=await new Promise(r=>o.toBlob(r,'image/jpeg',0.9));
-  pages.push({blob,url:URL.createObjectURL(blob),w:W,h:H});renderGal();
-  $('flash').style.opacity=.8;setTimeout(()=>$('flash').style.opacity=0,120);
-  try{navigator.vibrate(60)}catch(_){}
- }finally{busy=false}
+const queue=[];let working=false;
+function capture(){
+ if(!corners)return;
+ const [sw,sh]=srcSize(),c=document.createElement('canvas');c.width=sw;c.height=sh;
+ c.getContext('2d').drawImage(srcEl(),0,0,sw,sh);
+ $('flash').style.opacity=.8;setTimeout(()=>$('flash').style.opacity=0,120);
+ try{navigator.vibrate(60)}catch(_){}
+ queue.push({c,sw,sh,corners,ratio:parseFloat($('ratio').value),flat:$('cFlat').checked});
+ st.textContent='撮影 → 処理待ち '+queue.length;pump();
+}
+async function pump(){
+ if(working)return;working=true;
+ while(queue.length){
+  await new Promise(r=>setTimeout(r,0));
+  try{await processItem(queue.shift())}catch(e){st.textContent='処理エラー: '+e.message}
+ }
+ working=false;if(auto)st.textContent='撮影 '+pages.length+'枚。次をめくってください';
+}
+async function processItem(it){
+ const {c,sw,sh,corners:cr,ratio}=it;
+ const sd=c.getContext('2d').getImageData(0,0,sw,sh).data,k=sw/cr.w;
+ const q=cr.p.map(p=>[p[0]*k,p[1]*k]);
+ const W=2400,H=Math.round(W/ratio);
+ const m=homography(W,H,q),o=document.createElement('canvas');o.width=W;o.height=H;
+ const ox=o.getContext('2d'),od=ox.createImageData(W,H),D=od.data;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const z=m[6]*x+m[7]*y+1,u=(m[0]*x+m[1]*y+m[2])/z,v=(m[3]*x+m[4]*y+m[5])/z;
+  const i=(y*W+x)*4;
+  if(u<0||v<0||u>=sw-1||v>=sh-1){D[i]=D[i+1]=D[i+2]=255;D[i+3]=255;continue}
+  const x0=u|0,y0=v|0,fx=u-x0,fy=v-y0,a=(y0*sw+x0)*4,bb=a+sw*4;
+  for(let ch=0;ch<3;ch++)D[i+ch]=(sd[a+ch]*(1-fx)+sd[a+4+ch]*fx)*(1-fy)+(sd[bb+ch]*(1-fx)+sd[bb+4+ch]*fx)*fy;
+  D[i+3]=255;
+ }
+ ox.putImageData(od,0,0);
+ if(it.flat)flatten(o);
+ const blob=await new Promise(r=>o.toBlob(r,'image/jpeg',0.9));
+ pages.push({blob,url:URL.createObjectURL(blob),w:W,h:H});renderGal();
 }
 function flatten(o){
  const W=o.width,H=o.height,s=12,w=Math.round(W/s),h=Math.round(H/s);
@@ -199,7 +211,7 @@ setInterval(()=>{
  st.textContent='静止中 '+Math.min(100,Math.round((now-stillSince)/hold*100))+'%';
  if(now-stillSince>=hold){
   if(last&&diff(g,last)<3){armed=false;st.textContent='前と同じ内容のため撮影せず';return}
-  armed=false;last=g;capture().then(()=>{st.textContent='撮影 '+pages.length+'枚。次をめくってください'});
+  armed=false;last=g;capture();
  }
 },100);
 
