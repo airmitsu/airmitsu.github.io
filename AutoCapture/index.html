@@ -1,56 +1,69 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>本の自動撮影 v0.4</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;font:15px/1.5 sans-serif;background:#1c1c1e;color:#eee}
-header{padding:8px 12px;background:#2c2c2e;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-button,select{font-size:15px;padding:8px 12px;border-radius:8px;border:0;background:#0a84ff;color:#fff}
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>本の自動撮影 v0.5</title>
+<meta name="theme-color" content="#1c1c1e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{font:15px/1.4 sans-serif;background:#1c1c1e;color:#eee;display:grid;grid-template-rows:auto 1fr auto;grid-template-columns:100%}
+button,select{font-size:15px;padding:8px 6px;border-radius:8px;border:0;background:#0a84ff;color:#fff;min-width:0}
 button.g{background:#48484a}button.r{background:#d70015}button:disabled{opacity:.4}
-#stage{position:relative;width:fit-content;max-width:100%;margin:auto}
-video,#setup{max-width:100%;max-height:calc(100dvh - 150px);width:auto;height:auto;display:block;background:#000}
-#ov{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+#st{padding:6px 10px;font-size:15px;font-weight:bold;background:#2c2c2e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#stage{min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000}
+#box{position:relative;width:fit-content;max-width:100%}
+video,#setup{max-width:100%;max-height:calc(100dvh - 104px);width:auto;height:auto;display:block}
 #setup{display:none;touch-action:none}
+#ov{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
-#st{position:sticky;top:0;z-index:5;background:#1c1c1e;padding:8px 12px;font-size:17px;font-weight:bold}
-#panel{padding:4px 12px}
-label{display:block;margin:4px 0}input[type=range]{width:60%;vertical-align:middle}
-#gal{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px}
-.th{position:relative;width:calc(33% - 6px)}
-.th img{width:100%;display:block;border:1px solid #555}
+#bar{display:flex;gap:6px;padding:6px;background:#2c2c2e}
+#bar button{flex:1}
+@media (orientation:landscape){
+ body{grid-template-columns:1fr 92px;grid-template-rows:auto 1fr}
+ #st{grid-column:1;grid-row:1}#stage{grid-column:1;grid-row:2}
+ #bar{grid-column:2;grid-row:1/3;flex-direction:column;overflow-y:auto}
+ video,#setup{max-height:calc(100dvh - 34px);max-width:calc(100vw - 92px)}
+}
+.modal{display:none;position:fixed;inset:0;background:#000c;z-index:9;align-items:center;justify-content:center}
+.pan{background:#2c2c2e;border-radius:12px;padding:12px;width:min(560px,94vw);max-height:92dvh;overflow-y:auto}
+label{display:block;margin:6px 0}input[type=range]{width:55%;vertical-align:middle}
+#meter{position:relative;height:14px;background:#48484a;border-radius:7px;margin:6px 0 2px;overflow:hidden}
+#mf{position:absolute;left:0;top:0;bottom:0;width:0;background:#30d158}
+#mkB,#mkS{position:absolute;top:0;bottom:0;width:3px;background:#ff453a}#mkS{background:#ffd60a}
+small{color:#aaa}
+#gal{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.th{position:relative;width:calc(33% - 6px)}.th img{width:100%;display:block;border:1px solid #555}
 .th b{position:absolute;left:2px;top:2px;background:#000a;padding:0 6px;border-radius:4px}
 .th button{position:absolute;right:2px;top:2px;padding:2px 8px;background:#d70015}
-small{color:#aaa}
-</style></head><body>
-<header>
-<span style="font-size:12px;color:#aaa">v0.4 (2026-12-08 13:15)</span>
-<button id="bStart">カメラ開始</button>
-<button id="bCorner" class="g" disabled>① 枠(4隅)を設定</button>
-<button id="bUndo" class="g" style="display:none">1点戻す</button>
-<button id="bAuto" disabled>② 自動撮影 ON</button>
-<button id="bShot" class="g" disabled>手動撮影</button>
-<label style="margin:0" class="g">
-<input type="file" id="fFile" accept="image/*" style="display:none"><span style="background:#48484a;padding:8px 12px;border-radius:8px;display:inline-block">画像で試す</span></label>
-</header>
+.row{display:flex;gap:8px;justify-content:space-between;align-items:center}</style></head><body>
 <div id="st">待機中</div>
-<div id="stage">
-<video id="v" playsinline muted></video>
-<canvas id="setup"></canvas>
-<canvas id="ov"></canvas>
-<div id="flash"></div>
+<div id="stage"><div id="box"><video id="v" playsinline muted></video><canvas id="setup"></canvas><canvas id="ov"></canvas><div id="flash"></div></div></div>
+<div id="bar">
+<button id="bStart">カメラ</button>
+<button id="bCorner" class="g" disabled>枠設定</button>
+<button id="bUndo" class="g" style="display:none">戻す</button>
+<button id="bAuto" disabled>自動 開始</button>
+<button id="bShot" class="g" disabled>撮影</button>
+<button id="bList" class="g">一覧 0</button>
+<button id="bSet" class="g">設定</button>
 </div>
-<div id="panel">
-<label>見開きの縦横比
-<select id="ratio"><option value="1.414">A4見開き(420×297)</option><option value="1.4">A5見開き(296×210)</option><option value="1.5">文庫見開き(約3:2)</option><option value="0.707">片面A4縦</option></select></label>
+<div id="mSet" class="modal"><div class="pan">
+<div class="row"><b>設定 v0.5</b><button class="cl g">閉じる</button></div>
+<div id="meter"><i id="mf"></i><i id="mkB"></i><i id="mkS"></i></div>
+<small>緑=いまの動き / 赤線=動き検知 / 黄線=静止の幅 (現在 <span id="dv">-</span>)</small>
+<label>見開きの縦横比 <select id="ratio"><option value="1.414">A4見開き(420×297)</option><option value="1.4">A5見開き(296×210)</option><option value="1.5">文庫見開き(約3:2)</option><option value="0.707">片面A4縦</option></select></label>
 <label>動き検知 <input type="range" id="tBig" min="2" max="20" value="6"> <span id="vBig"></span></label>
 <label>静止とみなす幅 <input type="range" id="tStill" min="0.3" max="5" step="0.1" value="1.5"> <span id="vStill"></span></label>
 <label>静止の継続(ms) <input type="range" id="tHold" min="400" max="3000" step="100" value="1000"> <span id="vHold"></span></label>
 <label><input type="checkbox" id="cFlat" checked> 影・明暗ムラを均す</label>
-<small>現在の差分: <span id="dv">-</span>(動かした後に静止が続くと撮影)</small>
-</div>
-<div style="padding:8px 12px"><button id="bPdf" class="g" disabled>PDFを保存</button> <button id="bClear" class="r" disabled>全削除</button> <span id="cnt">0枚</span></div>
+<label><span style="background:#48484a;padding:8px 12px;border-radius:8px;display:inline-block">画像で試す<input type="file" id="fFile" accept="image/*" style="display:none"></span></label>
+</div></div>
+<div id="mGal" class="modal"><div class="pan">
+<div class="row"><b>撮影一覧 <span id="cnt">0枚</span></b><button class="cl g">閉じる</button></div>
+<div class="row" style="margin-top:8px"><button id="bPdf" class="g" disabled>PDFを保存</button><button id="bClear" class="r" disabled>全削除</button></div>
 <div id="gal"></div>
+</div></div>
 <script>
 const $=id=>document.getElementById(id);
 const video=$('v'),setup=$('setup'),st=$('st');
@@ -84,7 +97,7 @@ function drawSetup(){
  pts.forEach((p,i)=>{c.beginPath();c.arc(p[0],p[1],w/160,0,7);c.fill()});
 }
 $('bUndo').onclick=()=>{pts.pop();drawSetup();st.textContent=pts.length+'/4 点目まで'};
-$('bCorner').onclick=()=>{if(mode==='video'&&setup.style.display==='block'){video.style.display='block';setup.style.display='none';st.textContent='設定を取り消しました';return}showSetup()};
+$('bCorner').onclick=()=>{if(mode==='video'&&setup.style.display==='block'){video.style.display='block';setup.style.display='none';$('bUndo').style.display='none';st.textContent='設定を取り消しました';return}showSetup()};
 setup.onpointerdown=e=>{
  e.preventDefault();if(pts.length>=4)return;const r=setup.getBoundingClientRect();
  pts.push([(e.clientX-r.left)*setup.width/r.width,(e.clientY-r.top)*setup.height/r.height]);drawSetup();
@@ -141,13 +154,13 @@ function flatten(o){
 function renderGal(){
  const g=$('gal');g.innerHTML='';
  pages.forEach((p,i)=>{const d=document.createElement('div');d.className='th';d.innerHTML='<img src="'+p.url+'"><b>'+(i+1)+'</b>';const x=document.createElement('button');x.textContent='×';x.onclick=()=>{URL.revokeObjectURL(p.url);pages.splice(i,1);renderGal()};d.appendChild(x);g.appendChild(d)});
- $('cnt').textContent=pages.length+'枚';$('bPdf').disabled=$('bClear').disabled=!pages.length;
+ $('cnt').textContent=pages.length+'枚';$('bList').textContent='一覧 '+pages.length;$('bPdf').disabled=$('bClear').disabled=!pages.length;
 }
 $('bClear').onclick=()=>{if(confirm('全部消しますか?')){pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];renderGal()}};
 $('bShot').onclick=capture;
-$('bAuto').onclick=()=>{
+$('bAuto').onclick=()=>{if(mode==='none'){st.textContent='先にカメラを開始してください';return}
  if(!corners){st.textContent='先に①で枠を設定してください';return}
- auto=!auto;$('bAuto').textContent=auto?'② 自動撮影 OFFにする':'② 自動撮影 ON';$('bAuto').className=auto?'r':'';
+ auto=!auto;$('bAuto').textContent=auto?'自動 停止':'自動 開始';$('bAuto').className=auto?'r':'';if(auto)closeAll();
  armed=true;stillSince=0;st.textContent=auto?'自動撮影中: まず1ページ目を置いてめくる':'停止';
 };
 $('bPdf').onclick=async()=>{
@@ -176,7 +189,7 @@ function diff(a,b){let s=0;for(let i=0;i<a.length;i++)s+=Math.abs(a[i]-b[i]);ret
 setInterval(()=>{
  if(mode!=='video'||video.readyState<2||setup.style.display==='block')return;
  const g=gray();if(!prev){prev=g;return}
- const d=diff(g,prev);prev=g;$('dv').textContent=d.toFixed(1);
+ const d=diff(g,prev);prev=g;$('dv').textContent=d.toFixed(1);$('mf').style.width=Math.min(100,d*5)+'%';$('mkB').style.left=Math.min(100,+$('tBig').value*5)+'%';$('mkS').style.left=Math.min(100,+$('tStill').value*5)+'%';
  if(!auto||busy)return;
  const big=+$('tBig').value,still=+$('tStill').value,hold=+$('tHold').value,now=performance.now();
  if(d>big){armed=true;stillSince=0;st.textContent='動き検知…';return}
@@ -197,4 +210,10 @@ function drawOv(){
  corners.p.forEach((p,i)=>i?c.lineTo(p[0]*k,p[1]*k):c.moveTo(p[0]*k,p[1]*k));c.closePath();c.stroke();
 }
 setInterval(drawOv,400);
+
+function closeAll(){$('mSet').style.display=$('mGal').style.display='none'}
+$('bSet').onclick=()=>{closeAll();$('mSet').style.display='flex'};
+$('bList').onclick=()=>{closeAll();$('mGal').style.display='flex'};
+document.querySelectorAll('.cl').forEach(b=>b.onclick=closeAll);
+try{if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js')}catch(_){}
 </script></body></html>
