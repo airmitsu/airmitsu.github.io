@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>本の自動撮影 v0.8</title>
+<title>本の自動撮影 v0.8.1</title>
 <meta name="theme-color" content="#1c1c1e">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -35,7 +35,7 @@ small{color:#aaa}
 #gal{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .th{position:relative;width:calc(33% - 6px)}.th img{width:100%;display:block;border:1px solid #555}
 .th b{position:absolute;left:2px;top:2px;background:#000a;padding:0 6px;border-radius:4px}
-.th button{position:absolute;right:2px;top:2px;padding:2px 8px;background:#d70015}
+.th button{position:absolute;right:2px;top:2px;padding:2px 8px;background:#d70015}.th button.rt{top:auto;bottom:2px;background:#0a84ff}.th.sel img{border:3px solid #0a84ff}
 .row{display:flex;gap:8px;justify-content:space-between;align-items:center}</style></head><body>
 <div id="st">待機中</div>
 <div id="stage"><div id="box"><video id="v" playsinline muted></video><canvas id="setup"></canvas><canvas id="ov"></canvas><div id="flash"></div></div></div>
@@ -49,7 +49,7 @@ small{color:#aaa}
 <button id="bSet" class="g">設定</button>
 </div>
 <div id="mSet" class="modal"><div class="pan">
-<div class="row"><b>設定 v0.8</b><button class="cl g">閉じる</button></div>
+<div class="row"><b>設定 v0.8.1</b><button class="cl g">閉じる</button></div>
 <div id="meter"><i id="mf"></i><i id="mkB"></i><i id="mkS"></i></div>
 <small>緑=いまの動き / 赤線=動き検知 / 黄線=静止の幅 (現在 <span id="dv">-</span>)</small>
 <label><input type="checkbox" id="cDet"> ページ外形を自動検出して湾曲を補正</label>
@@ -111,14 +111,14 @@ setup.onpointerdown=e=>{
 };
 function solve(A,b){const n=8;for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}const x=Array(n);for(let i=n-1;i>=0;i--){let s=b[i];for(let c=i+1;c<n;c++)s-=A[i][c]*x[c];x[i]=s/A[i][i]}return x}
 function homography(W,H,q){const d=[[0,0],[W,0],[W,H],[0,H]],A=[],b=[];for(let i=0;i<4;i++){const[x,y]=d[i],[u,v]=q[i];A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v)}return solve(A,b)}
-const queue=[];let working=false;
+const queue=[];let working=false,retakeTarget=null;
 function capture(){
  if(!corners)return;
  const [sw,sh]=srcSize(),c=document.createElement('canvas');c.width=sw;c.height=sh;
  c.getContext('2d').drawImage(srcEl(),0,0,sw,sh);
  $('flash').style.opacity=.8;setTimeout(()=>$('flash').style.opacity=0,120);
  try{navigator.vibrate(60)}catch(_){}
- queue.push({c,sw,sh,corners,ratio:parseFloat($('ratio').value),flat:$('cFlat').checked,det:$('cDet').checked,raw:$('cRaw').checked});
+ const rtg=retakeTarget;retakeTarget=null;queue.push({rtg,c,sw,sh,corners,ratio:parseFloat($('ratio').value),flat:$('cFlat').checked,det:$('cDet').checked,raw:$('cRaw').checked});
  st.textContent='撮影 → 処理待ち '+queue.length;pump();
 }
 async function pump(){
@@ -232,7 +232,8 @@ async function processItem(it){
  if(it.flat)flatten(o);
  const blob=await new Promise(r=>o.toBlob(r,'image/jpeg',0.9));
  const raw=it.raw?await new Promise(r=>c.toBlob(r,'image/jpeg',0.92)):null;
- pages.push({blob,raw,how,url:URL.createObjectURL(blob),w:o.width,h:o.height});renderGal();
+ const np={blob,raw,how,url:URL.createObjectURL(blob),w:o.width,h:o.height},ri=it.rtg?pages.indexOf(it.rtg):-1;
+ if(ri>=0){URL.revokeObjectURL(pages[ri].url);pages[ri]=np}else pages.push(np);renderGal();
 }
 function flatten(o){
  const W=o.width,H=o.height,s=12,w=Math.round(W/s),h=Math.round(H/s);
@@ -253,10 +254,10 @@ function flatten(o){
 }
 function renderGal(){
  const g=$('gal');g.innerHTML='';
- pages.forEach((p,i)=>{const d=document.createElement('div');d.className='th';d.innerHTML='<img src="'+p.url+'"><b>'+(i+1)+(p.how==='自動'?'':' 枠')+'</b>';const x=document.createElement('button');x.textContent='×';x.onclick=()=>{URL.revokeObjectURL(p.url);pages.splice(i,1);renderGal()};d.appendChild(x);g.appendChild(d)});
+ pages.forEach((p,i)=>{const d=document.createElement('div');d.className='th'+(p===retakeTarget?' sel':'');d.innerHTML='<img src="'+p.url+'"><b>'+(i+1)+(p.how==='自動'?'':' 枠')+'</b>';const x=document.createElement('button');x.textContent='×';x.onclick=()=>{if(retakeTarget===p)retakeTarget=null;URL.revokeObjectURL(p.url);pages.splice(i,1);renderGal()};d.appendChild(x);const rt=document.createElement('button');rt.className='rt';rt.textContent=p===retakeTarget?'取消':'撮り直し';rt.onclick=()=>{if(retakeTarget===p){retakeTarget=null;st.textContent='撮り直しを取り消しました';renderGal();return}if(mode==='none'||!corners){st.textContent='先にカメラ開始と枠の設定をしてください';return}retakeTarget=p;renderGal();closeAll();if(!auto)st.textContent=(i+1)+'枚目を撮り直し: 撮影ボタンで差し替え';else{armed=false;stillSince=0;st.textContent=(i+1)+'枚目を撮り直し: 本をめくって静止すると差し替え'}};d.appendChild(rt);g.appendChild(d)});
  $('cnt').textContent=pages.length+'枚';$('bList').textContent='一覧 '+pages.length;$('bPdf').disabled=$('bClear').disabled=!pages.length;$('bRaw').disabled=!pages.some(p=>p.raw);
 }
-$('bClear').onclick=()=>{if(confirm('全部消しますか?')){pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];renderGal()}};
+$('bClear').onclick=()=>{if(confirm('全部消しますか?')){retakeTarget=null;pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];renderGal()}};
 $('bShot').onclick=capture;
 $('bAuto').onclick=()=>{if(mode==='none'){st.textContent='先にカメラを開始してください';return}
  if(!corners){st.textContent='先に①で枠を設定してください';return}
@@ -298,7 +299,7 @@ setInterval(()=>{
  if(!stillSince)stillSince=now;
  st.textContent='静止中 '+Math.min(100,Math.round((now-stillSince)/hold*100))+'%';
  if(now-stillSince>=hold){
-  if(last&&diff(g,last)<3){armed=false;st.textContent='前と同じ内容のため撮影せず';return}
+  if(!retakeTarget&&last&&diff(g,last)<3){armed=false;st.textContent='前と同じ内容のため撮影せず';return}
   armed=false;last=g;capture();
  }
 },100);
