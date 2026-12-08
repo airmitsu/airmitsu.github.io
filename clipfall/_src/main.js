@@ -1130,7 +1130,7 @@ async function main() {
     renderer.render(scene, camera);
     fpsN++; fpsT += dt;
     if (fpsT > 0.5) {
-      $('stat').textContent = `アイテム ${all.length} 個 / ${(fpsN / fpsT).toFixed(0)} fps`;
+      $('stat').textContent = `版 ${__BUILD__} / アイテム ${all.length} 個 / ${(fpsN / fpsT).toFixed(0)} fps`;
       fpsN = 0; fpsT = 0;
     }
   }
