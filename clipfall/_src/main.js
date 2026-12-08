@@ -126,7 +126,7 @@ async function main() {
     ptr: { x: 0, y: 0, inside: false },
     scaleMM: 1,
     tolDXF: 0,
-    wallH: 6,
+    wallH: 2,
     dxf: null, // {chains, insunits, bbox}
     frame: null,
     floorBody: null,
