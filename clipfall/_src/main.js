@@ -186,7 +186,7 @@ async function main() {
       world.createCollider(cd.setFriction(K.friction).setRestitution(0.05).setDensity(K.density), rb);
     }
     const c = { body: rb, entry, kind, mesh, arr, idx: arr.length, gi: all.length, x: pos.x, y: pos.y, z: pos.z, speed: 0, synced: false, t0: performance.now() };
-    if (state.frame && state.frame.carried) { c.carried = !inArea(pos.x, pos.z); c.y0 = pos.y; }
+    if (state.frame && state.frame.carried) { c.carried = !!state.frame.liftP && !inArea(pos.x, pos.z); c.y0 = pos.y; }
     arr.push(c); all.push(c);
     mesh.count = arr.length;
     return c;
@@ -254,6 +254,7 @@ async function main() {
     const f = state.frame;
     if (!f) return;
     if (f.body) world.removeRigidBody(f.body);
+    if (f.pbody) world.removeRigidBody(f.pbody);
     for (const g of [f.group, f.holeGroup, f.fills, f.plateGroup]) {
       scene.remove(g);
       g.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
@@ -301,10 +302,11 @@ async function main() {
     }
   }
   function addPlateColliders(f) {
-    if (!f.body) return;
+    if (!f.pbody) return;
+    while (f.pbody.numColliders() > 0) world.removeCollider(f.pbody.collider(0), true);
     for (const h of f.plateHulls) {
       const cd = RAPIER.ColliderDesc.convexHull(h);
-      if (cd) world.createCollider(cd.setFriction(0.8).setRestitution(0.05), f.body);
+      if (cd) world.createCollider(cd.setFriction(0.8).setRestitution(0.05), f.pbody);
     }
   }
   // 壁の作り直し(クリップはそのまま。壁高の変更にも使う)
@@ -413,6 +415,7 @@ async function main() {
 
     const cut = loopsCm.map((_, i) => (state.cut[i] === undefined ? depth[i] % 2 === 0 : state.cut[i]));
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
+    const pbody = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0)); // 容器の底板(枠とは別に持ち上げられる)
     const mkGroup = (color) => {
       const g = new THREE.Group();
       g.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, roughness: 0.2 })));
@@ -440,7 +443,7 @@ async function main() {
     });
     fills.visible = $('showGround').checked;
     scene.add(fills);
-    state.frame = { body, group, holeGroup, fills, plateGroup, lift: 0, lifting: false, gone: false, carried: false, loops: loopsCm, open: openCm, depth, cut, S };
+    state.frame = { body, pbody, liftW: true, liftP: true, group, holeGroup, fills, plateGroup, lift: 0, lifting: false, gone: false, carried: false, loops: loopsCm, open: openCm, depth, cut, S };
     makePlate(state.frame);
     const nseg = makeWalls(state.frame);
     applyWallOpacity();
@@ -461,8 +464,9 @@ async function main() {
     const outer = loopsCm.filter((l, i) => depth[i] === 0).flat();
     $('info').textContent = `壁で囲まれたエリア ${cut.length}か所(くりぬく ${nCut} / 残す ${nIsl}) 約${(Math.max(...outer.map((p) => p[0]), 0) * 2).toFixed(1)}×${(Math.max(...outer.map((p) => p[1]), 0) * 2).toFixed(1)} cm / 閉じていない線 ${open.length}`;
     $('warn').textContent = open.length ? `閉じていない線が${open.length}本あります。「つなぎ許容」を大きくすると閉じるかもしれません。` : (loops.length ? '' : '閉じた輪郭が見つかりません。');
-    $('liftBtn').textContent = '枠と容器の底板をそっと外す';
+    $('liftBtn').textContent = '持ち上げる';
     $('liftBtn').disabled = false;
+    $('liftFrame').disabled = $('liftPlate').disabled = false;
   }
 
   function insideFrame(x, z) {
@@ -861,9 +865,16 @@ async function main() {
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
     if (!f || f.gone) return;
-    if (!f.lifting && !f.carried) { state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; }); $('restoreBtn').disabled = false; f.carried = true; for (const c of all) { c.carried = !inArea(c.x, c.z); c.y0 = c.y; } }
+    if (!f.lifting && !f.carried) {
+      if (!$('liftFrame').checked && !$('liftPlate').checked) { toast('持ち上げるものを選んでください。'); return; }
+      f.liftW = $('liftFrame').checked; f.liftP = $('liftPlate').checked;
+      $('liftFrame').disabled = $('liftPlate').disabled = true;
+      state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; });
+      $('restoreBtn').disabled = false; f.carried = true;
+      for (const c of all) { c.carried = f.liftP && !inArea(c.x, c.z); c.y0 = c.y; }
+    }
     f.lifting = !f.lifting;
-    $('liftBtn').textContent = f.lifting ? '一時停止' : '枠と容器の底板をそっと外す';
+    $('liftBtn').textContent = f.lifting ? '一時停止' : '持ち上げる';
   });
   $('sample').addEventListener('click', () => loadDXFText(sampleDXF(), 'サンプル(丸角の枠+円の島)'));
   $('file').addEventListener('change', async (e) => {
@@ -947,7 +958,7 @@ async function main() {
     }
     if ($('outGround').checked) { areaMat.map = null; areaMat.color.set(areaHex); areaMat.needsUpdate = true; }
     floor.visible = $('outShadow').checked && $('shadowOn').checked;
-    if (f && !f.gone) f.plateGroup.visible = $('outLid').checked;
+    if (f && f.pbody) f.plateGroup.visible = $('outLid').checked;
     for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, 'hi');
     renderer.setPixelRatio(1);
     renderer.setSize(W, H, false);
@@ -1008,25 +1019,29 @@ async function main() {
   // ---------- ループ ----------
   const m4 = new THREE.Matrix4(), vp = new THREE.Vector3(), vq = new THREE.Quaternion(), vs = new THREE.Vector3(1, 1, 1);
   let last = performance.now(), acc = 0, fpsT = 0, fpsN = 0;
+  const liftDoneText = (w, p) => (w && p ? '枠と容器の底板は外れました' : w ? '枠は外れました' : '容器の底板は外れました');
+  function finishLift(f, w, p) {
+    if (w && f.body) { world.removeRigidBody(f.body); f.body = null; f.group.visible = f.holeGroup.visible = false; }
+    if (p && f.pbody) { world.removeRigidBody(f.pbody); f.pbody = null; f.plateGroup.visible = false; }
+    f.liftW = w; f.liftP = p; f.gone = true; f.lifting = false;
+    $('liftBtn').textContent = liftDoneText(w, p); $('liftBtn').disabled = true;
+    $('liftFrame').checked = w; $('liftPlate').checked = p; $('liftFrame').disabled = $('liftPlate').disabled = true;
+    return liftDoneText(w, p);
+  }
   function stepPhysics() {
     const f = state.frame;
     if (f && f.lifting && !f.gone) {
       const sp = liftSpeed();
       f.lift += sp * PHYS_DT;
       if (++state.liftTick % 8 === 0) for (const c of all) { if (!c.carried && c.y0 !== undefined && c.body.translation().y > c.y0 + 0.5) c.carried = true; } // 枠に引っかかって上がったものも、いっしょに取り除く
-      f.body.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
+      if (f.liftW && f.body) f.body.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
+      if (f.liftP && f.pbody) f.pbody.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
       if (f.lift > (parseFloat($('wallh').value) || state.wallH || 6) * 1.5) {
         const stray = all.filter((c) => c.carried);
         for (const c of stray) removeClip(c);
-        world.removeRigidBody(f.body);
-        f.body = null;
-        f.gone = true;
-        f.group.visible = f.holeGroup.visible = f.plateGroup.visible = false;
-        f.lifting = false;
+        const done = finishLift(f, f.liftW, f.liftP);
         for (const c of all) c.body.wakeUp();
-        $('liftBtn').textContent = '枠と容器の底板は外れました';
-        $('liftBtn').disabled = true;
-        toast(`枠と容器の底板を外しました${stray.length ? '(容器の底板の上のアイテム ' + stray.length + '個はいっしょに取り除きました)' : ''}。`);
+        toast(`${done}${stray.length ? '(容器の底板の上のアイテム ' + stray.length + '個はいっしょに取り除きました)' : ''}。`);
       }
     }
     world.step();
@@ -1035,14 +1050,17 @@ async function main() {
     requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    acc += dt;
+    const lf = state.frame && state.frame.lifting && !state.frame.gone;
+    acc += dt * (lf ? 5 : 1); // 持ち上げ中は実時間の5倍速
     let n = 0;
     if (state.precise || state.orbit) acc = 0;
-    while (acc >= PHYS_DT && n < 3) { stepPhysics(); acc -= PHYS_DT; n++; }
+    const t0 = performance.now();
+    while (acc >= PHYS_DT && n < (lf ? 20 : 3) && (!lf || performance.now() - t0 < 30)) { stepPhysics(); acc -= PHYS_DT; n++; }
     if (acc > PHYS_DT) acc = 0;
     const f = state.frame;
     if (f) {
-      if (f.group.visible) { f.group.position.y = f.lift; f.holeGroup.position.y = f.lift; f.plateGroup.position.y = f.lift; }
+      if (f.liftW && f.group.visible) { f.group.position.y = f.lift; f.holeGroup.position.y = f.lift; }
+      if (f.liftP && f.plateGroup.visible) f.plateGroup.position.y = f.lift;
     }
 
 
@@ -1120,16 +1138,11 @@ async function main() {
     return {
       v: 1, ts: Date.now(), dxf: state.dxfText || null, name: state.dxf ? state.dxf.name : '', fromCad: !!(state.dxf && state.dxf.fromCad),
       scaleMM: state.scaleMM, tol: state.tolDXF, lockC: state.lockC || null, cut: state.cut.slice(),
-      wallH: $('wallh').value, contain: $('contain').checked, gone: !!(f && f.gone),
+      wallH: $('wallh').value, contain: $('contain').checked, gone: !!(f && f.gone), lw: f ? f.liftW : true, lp: f ? f.liftP : true,
       kind: state.kind, gloss: state.gloss, colors: entries.map((e) => ({ hex: e.hex, ratio: e.ratio })), clips, cad,
     };
   }
-  function markGone(f) {
-    if (f.body) { world.removeRigidBody(f.body); f.body = null; }
-    f.gone = true; f.lifting = false;
-    f.group.visible = f.holeGroup.visible = f.plateGroup.visible = false;
-    $('liftBtn').textContent = '枠と容器の底板は外れました'; $('liftBtn').disabled = true;
-  }
+  function markGone(f, w, p) { finishLift(f, w, p); }
   function applySnapshot(s) {
     if (!s || s.v !== 1) { toast('保存データの形式が違います。'); return false; }
     clearClips();
@@ -1148,8 +1161,8 @@ async function main() {
     }
     for (const q of s.clips || []) restoreClip({ e: q[0], k: q[1], p: { x: q[2], y: q[3], z: q[4] }, r: { x: q[5], y: q[6], z: q[7], w: q[8] } });
     const f = state.frame;
-    state.snap = null; $('restoreBtn').disabled = true; $('liftBtn').disabled = false; $('liftBtn').textContent = '枠と容器の底板をそっと外す';
-    if (f && s.gone) markGone(f);
+    state.snap = null; $('restoreBtn').disabled = true; $('liftBtn').disabled = false; $('liftBtn').textContent = '持ち上げる'; $('liftFrame').disabled = $('liftPlate').disabled = false; $('liftFrame').checked = $('liftPlate').checked = true;
+    if (f && s.gone) markGone(f, s.lw !== false, s.lp !== false);
     for (const c of all) c.body.wakeUp();
     state.dirtyAll = true;
     if (s.cad && window.__cadRestore) window.__cadRestore(s.cad);

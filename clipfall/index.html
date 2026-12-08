@@ -111,7 +111,8 @@ body.cadmode #cadFrame{display:block}
 <div class="stp"><span class="n">5</span>ばらまく</div>
 
 <details class="acc" id="st6"><summary><span class="n">6</span>枠を持ち上げる</summary><div class="sec">
-  <div class="row"><button id="liftBtn" style="flex:1">枠と容器の底板をそっと外す</button></div>
+  <div class="row"><label style="margin:0"><input id="liftFrame" type="checkbox" checked> 枠</label><label style="margin:0"><input id="liftPlate" type="checkbox" checked> 容器の底板</label></div>
+  <div class="row"><button id="liftBtn" style="flex:1">持ち上げる</button></div>
   <label><span class="t">崩れやすさ</span><input id="liftspeed" type="range" min="1" max="7" step="1" value="4"><span class="lblv" id="liftLbl">4</span></label>
   <div class="row"><button id="restoreBtn" disabled style="flex:1">外す前に戻す</button></div>
 </div></details>
