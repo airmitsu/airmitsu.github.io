@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ゼムクリップ山積みシミュレータ</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;color:#1d2330;background:radial-gradient(ellipse at 50% 35%,#f4f2ed 0%,#d9d5cc 100%)}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#panel{position:fixed;top:10px;left:10px;z-index:5;width:292px;max-height:calc(100% - 20px);overflow:auto;background:rgba(255,255,255,.92);backdrop-filter:blur(6px);border:1px solid #cfd3da;border-radius:12px;padding:10px 12px 12px;font-size:13px;box-shadow:0 4px 18px rgba(0,0,0,.12)}
+#panel.closed{display:none}
+#tb{position:fixed;top:10px;right:12px;z-index:8;display:flex;gap:6px}
+#tb button.on{background:#2f7cf6;color:#fff}
+#tb button:not(.on){background:rgba(255,255,255,.94);}
+#tb button{box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.fw{position:fixed;width:246px;background:rgba(255,255,255,.95);backdrop-filter:blur(6px);border:1px solid #cfd3da;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.14);z-index:6;font-size:13px}
+.fwh{cursor:move;padding:6px 8px 6px 12px;font-weight:600;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e5ea;user-select:none;touch-action:none}
+.fwh button{padding:0 8px;line-height:1.4}
+.fwb{padding:8px 12px 10px;max-height:72vh;overflow:auto}
+.fw.min .fwb{display:none}
+.fw.min .fwh{border-bottom:none}
+#toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:rgba(30,36,48,.92);color:#fff;padding:8px 14px;border-radius:9px;font-size:13px;opacity:0;transition:opacity .25s;z-index:30;pointer-events:none;max-width:86vw;text-align:center}
+details.acc>summary .n{display:inline-flex;width:18px;height:18px;border-radius:50%;background:#e6e9ef;color:#4a5262;font-size:11px;align-items:center;justify-content:center;flex:none}
+details.acc.done>summary .n{background:#2f7cf6;color:#fff}
+h3{display:none;margin:12px 0 5px;font-size:12px;letter-spacing:.04em;color:#5a6270;border-bottom:1px solid #e2e5ea;padding-bottom:3px}
+h3:first-child{margin-top:0}
+label{display:flex;align-items:center;gap:6px;margin:4px 0}
+label span.t{width:84px;flex:none;color:#3a4150}
+input[type=range]{flex:1;min-width:0}
+input[type=number]{width:74px;padding:3px 4px}
+button{font:inherit;padding:5px 9px;border:1px solid #b9bfc9;background:#fff;border-radius:7px;cursor:pointer}
+button:hover{background:#f0f3f8}
+button.on{background:#2f7cf6;border-color:#2f7cf6;color:#fff}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:5px 0}
+.modes{flex-wrap:wrap}.modes button{flex:1 1 auto}
+select{font:inherit;padding:3px}
+.crow{display:flex;align-items:center;gap:6px;margin:3px 0}
+.crow input[type=color]{width:34px;height:26px;padding:0;border:1px solid #b9bfc9;border-radius:5px;background:none}
+.crow input[type=number]{width:58px}
+.pc{width:36px;color:#5a6270;font-size:12px}
+.x{padding:1px 7px;margin-left:auto}
+.small{font-size:11.5px;color:#5a6270;line-height:1.5;margin:3px 0}
+details.acc{border-bottom:1px solid #e2e5ea}
+details.acc>summary{cursor:pointer;padding:8px 2px;font-weight:600;font-size:13px;color:#2a3140;list-style:none;display:flex;align-items:center;gap:6px;user-select:none}
+details.acc>summary::-webkit-details-marker{display:none}
+details.acc>summary::before{content:'▸';display:inline-block;width:12px;color:#5a6270;transition:transform .15s}
+details.acc[open]>summary::before{transform:rotate(90deg)}
+.sec{padding:0 2px 10px}
+#warn{color:#c0392b;font-size:12px;margin:3px 0}
+#saveStat{position:fixed;right:12px;bottom:36px;font-size:11px;color:#555;background:rgba(255,255,255,.7);padding:2px 8px;border-radius:6px}
+#restoreBar{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:30;display:none;gap:8px;align-items:center;background:#fff8d6;border:1px solid #e0c040;padding:8px 12px;border-radius:8px;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+#stat{position:fixed;right:12px;bottom:10px;font-size:12px;color:#444;background:rgba(255,255,255,.7);padding:3px 8px;border-radius:6px}
+#drop{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(47,124,246,.18);border:3px dashed #2f7cf6;font-size:26px;color:#1a4fa8;z-index:9;pointer-events:none}
+#preview{display:none;position:fixed;inset:0;z-index:20;background:rgba(20,24,32,.55);align-items:center;justify-content:center}
+.pvbox{background:#fff;border-radius:12px;padding:12px;max-width:92vw;max-height:92vh;display:flex;flex-direction:column;gap:6px}
+.pvimg{overflow:auto;max-height:70vh;background-color:#fff;background-image:linear-gradient(45deg,#ddd 25%,transparent 25%,transparent 75%,#ddd 75%),linear-gradient(45deg,#ddd 25%,transparent 25%,transparent 75%,#ddd 75%);background-size:20px 20px;background-position:0 0,10px 10px;border:1px solid #cfd3da}
+.pvimg img{display:block;max-width:100%;max-height:68vh;margin:auto}
+#msg{display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff;border:1px solid #c0392b;color:#c0392b;padding:14px 18px;border-radius:10px;z-index:10;max-width:80%}
+@media (max-width:600px){#panel{width:calc(100% - 20px);max-height:46%;top:auto;bottom:10px}#stat{bottom:auto;top:10px}}
+#tabs{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:60;display:flex;gap:6px;align-items:center;background:rgba(255,255,255,.95);padding:4px 6px;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.16)}
+#tabs button{border:1px solid #cfd3da;background:#fff;border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer}
+#tabs button.on{background:#2f7cf6;color:#fff;border-color:#2f7cf6}
+#tabs #sendBtn{display:none;background:#e8590c;color:#fff;border-color:#e8590c;font-weight:600}
+body.cadmode #tabs #sendBtn{display:inline-block}
+#cadFrame{position:fixed;left:0;right:0;bottom:0;top:46px;width:100%;height:calc(100% - 46px);border:0;z-index:55;background:#fff;display:none}
+body.cadmode #cadFrame{display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="tb"><button id="saveFileBtn" title="作業をファイルに保存">💾 保存</button><button id="loadFileBtn" title="保存した作業を読み込む">📂 読込</button><button data-fw="fwOps" class="on">操作</button><button data-fw="fwView">表示</button><button id="toggle">☰ 工程</button></div>
+<div id="panel">
+<details class="acc" id="st1" open><summary><span class="n">1</span>DXFを読み込む</summary><div class="sec">
+  <div class="row"><button onclick="document.getElementById('file').click()">DXFを開く</button><button id="sample">サンプル</button><input id="file" type="file" accept=".dxf" hidden></div>
+  <div class="small">画面へのドラッグ&ドロップでも読み込めます。対応: 線・ポリライン(円弧含む)・円弧・円。自由曲線は無視します。</div>
+  <div class="small" id="fname"></div>
+  <div class="small" id="skipped"></div>
+</div></details>
+
+<details class="acc" id="st2"><summary><span class="n">2</span>DXFを調整する</summary><div class="sec">
+  <label><span class="t">縮尺</span><input id="scale" type="number" step="any" value="1"><span class="small">DXF1単位=○mm</span></label>
+  <label><span class="t">枠の大きさ</span><input id="sizecm" type="range" min="4" max="120" step="0.1" value="25"><span class="small" id="sizeLbl"></span></label>
+  <label><span class="t">枠の高さ</span><input id="wallh" type="number" step="0.5" value="6"><span class="small">cm(中抜きの壁も同じ)</span></label>
+  <label><span class="t">つなぎ許容</span><input id="tol" type="number" step="any" value="0"><span class="small">DXF単位</span></label>
+  <label><input id="contain" type="checkbox" checked> 枠を外すまで、見えない高い壁でこぼれ防止</label>
+  <div class="small" id="info"></div>
+  <div id="warn"></div>
+  <div class="small">枠の大きさ・高さは、クリップを置いたあとでも変えられます(クリップの大きさは一定)。</div>
+</div></details>
+
+<details class="acc" id="st3"><summary><span class="n">3</span>くりぬきを設定する</summary><div class="sec">
+  <div class="small">壁で囲まれたエリアを、ボタンを選んでクリックします。くりぬく=クリップが残る場所(青緑)。埋める=底板が残り、枠を外すとき上のクリップごと持ち去られます。壁の外側はいつも底板です。</div>
+  <div class="row"><button data-mode="lid" style="flex:1">くりぬく</button><button data-mode="fill" style="flex:1">埋める</button></div>
+  <div class="small" id="holeMsg">最初は、最も外側がくりぬき、その内側(島)は埋まっています。</div>
+</div></details>
+
+<details class="acc" id="st4"><summary><span class="n">4</span>投入物を設定する</summary><div class="sec">
+  <label><span class="t">投入するもの</span><select id="kindSel"><option value="clip">ゼムクリップ</option><option value="screw">ネジ</option><option value="bolt">ボルト</option></select></label>
+  <div class="small">いまある分はそのままで、これから投げ込むものが切り替わります。画面は軽い形で動かし、画像にするときだけ細かい形(ネジ山など)に切り替えます。</div>
+  <div id="colors"></div>
+  <div class="row"><button id="addColor">＋ 色を追加</button></div>
+  <div class="small">色は、作業中や枠を外したあとでも変えられます(置いてあるクリップの色も変わります)。比率は、これから投入する分に効きます。</div>
+</div></details>
+
+<details class="acc" id="st5"><summary><span class="n">5</span>ばらまく</summary><div class="sec">
+  <div class="small">「操作」ウィンドウで、投入・取り除くを選び、投入はタップ1回で指定の数だけ入ります。数や散らばりもそこで変えられます。</div>
+  <div class="row"><button id="openOps">操作ウィンドウを開く</button></div>
+</div></details>
+
+<details class="acc" id="st6"><summary><span class="n">6</span>枠を持ち上げる</summary><div class="sec">
+  <div class="row"><button id="liftBtn" style="flex:1">枠と底板をそっと外す</button></div>
+  <label><span class="t">上げる速さ</span><input id="liftspeed" type="range" min="0.3" max="8" step="0.1" value="1.5"></label>
+  <div class="row"><button id="restoreBtn" disabled style="flex:1">外す前に戻す</button></div>
+  <div class="small">枠・中抜きの壁・底板がいっしょに上がり、底板の上のクリップは取り除かれます。外す直前の状態は記憶していて、「外す前に戻す」で復元できます。</div>
+</div></details>
+
+<details class="acc" id="st7"><summary><span class="n">7</span>保存する</summary><div class="sec">
+  <label><span class="t">横幅(px)</span><input id="outW" type="number" min="200" max="8192" step="100" value="2000" style="width:80px"></label>
+  <label><input id="outShadow" type="checkbox" checked> 地面の影を含める(地面の影がONのとき)</label>
+  <label><input id="outGround" type="checkbox"> 地面の色を含める</label>
+  <label><input id="outFrame" type="checkbox"> 枠(壁)を含める</label>
+  <label><input id="outLid" type="checkbox"> 底板を含める</label>
+  <div class="row"><button id="exportBtn" style="width:100%">背景透過PNGを作る</button></div>
+  <div class="small">いま見ている視点・画角のまま書き出します。</div>
+</div></details>
+</div>
+
+<div class="fw" id="fwOps" style="top:56px;right:12px"><div class="fwh"><span>操作</span><button class="fwmin">–</button></div><div class="fwb">
+  <div class="row modes"><button data-mode="throw" class="on">投入</button><button data-mode="remove">取り除く</button><button data-mode="pan">パン</button><button data-mode="camera">回転</button></div>
+  <div class="small">投入: タップ1回で指定の数だけ入る。取り除く: 押している間。<br>右ドラッグ=回転、中ボタン=パン、ホイール=拡大縮小。</div>
+  <div class="row"><button id="vOblique">斜めから</button><button id="vTop">真上から</button></div>
+  <label><span class="t">1タップの投入数</span><input id="tapN" type="number" min="1" max="300" step="1" value="20"><span class="small">個</span></label>
+  <label><span class="t">散らばり</span><input id="spread" type="range" min="0.4" max="5" step="0.1" value="1.4"></label>
+  <label><span class="t">除去の半径</span><input id="rradius" type="range" min="0.6" max="6" step="0.1" value="1.6"></label>
+  <label><span class="t">一括の数</span><input id="bulkN" type="number" min="1" max="4000" step="50" value="300" style="width:72px"><span class="small">個</span></label>
+  <div class="row"><button id="bulkBtn" style="flex:1">くりぬき範囲に一括投入</button></div>
+  <div class="row"><button id="fillBtn" style="flex:1">枠の高さまで一瞬で埋める</button></div>
+  <div class="row"><button id="clear">全消去</button></div>
+</div></div>
+
+<div class="fw" id="fwView" style="top:56px;right:272px;display:none"><div class="fwh"><span>表示</span><button class="fwmin">–</button></div><div class="fwb">
+  <label><input id="preciseOn" type="checkbox"> 精密表示(確認用・見るだけ)</label>
+  <label><input id="shadowOn" type="checkbox"> 地面の影</label>
+  <label><input id="selfShadow" type="checkbox"> 本人の影(クリップどうしの影)</label>
+  <label><span class="t">描画の細かさ</span><input id="prSlider" type="range" min="0.4" max="1.5" step="0.05" value="1"><span class="small" id="prVal">1.00</span></label>
+  <div class="small">重いときは下げると軽くなります。起動時に自動で判定します。</div>
+  <div class="small" id="gpuInfo"></div>
+  <label><span class="t">光沢</span><input id="gloss" type="range" min="0" max="1" step="0.01" value="0.8"></label>
+  <label><span class="t">光の向き</span><input id="az" type="range" min="-180" max="180" value="-35"></label>
+  <label><span class="t">光の高さ</span><input id="el" type="range" min="15" max="85" value="52"></label>
+  <label><span class="t">光の強さ</span><input id="inten" type="range" min="0.5" max="5" step="0.1" value="2.6"></label>
+  <label><span class="t">画角</span><input id="fov" type="range" min="5" max="60" step="1" value="40"></label>
+  <label><span class="t">壁の濃さ</span><input id="wallOp" type="range" min="0" max="1" step="0.01" value="0.45"></label>
+  <label><input id="showGround" type="checkbox" checked> くりぬき部分の地面色を表示</label>
+  <label><span class="t">地面色</span><input id="areaColor" type="color" value="#dcebd4"></label>
+  <label><span class="t">底板の色</span><input id="lidColor" type="color" value="#d8d0c0"></label>
+</div></div>
+<div id="tabs"><button id="tabCad">作図</button><button id="tabSim" class="on">シミュレーション</button><button id="sendBtn">シミュレーションへ送る</button></div>
+<iframe id="cadFrame" title="作図"></iframe>
+<div id="toast"></div>
+<div id="stat"></div>
+<div id="saveStat"></div>
+<input id="loadFile" type="file" accept=".json" hidden>
+<div id="restoreBar"><span id="restoreMsg"></span><button id="restoreYes">復元する</button><button id="restoreNo">捨てる</button></div>
+<div id="drop">DXFをここにドロップ</div>
+<div id="preview"><div class="pvbox"><div class="pvimg"><img id="pvImg" alt="出力プレビュー"></div><div class="small" id="pvInfo"></div><div class="row"><button id="pvSave">保存</button><button id="pvCopy">コピー</button><button id="pvClose">閉じる</button></div><div class="small" id="pvNote"></div></div></div>
+<div id="msg"></div>
+<script>
+(function(){
+  var frame=document.getElementById('cadFrame'),loaded=false;
+  function ensure(){ if(loaded)return; loaded=true; frame.srcdoc=window.__CAD_HTML||'<p>作図アプリ(cad.js)が読み込まれていません。</p>'; }
+  function go(cad){
+    document.body.classList.toggle('cadmode',cad);
+    document.getElementById('tabCad').classList.toggle('on',cad);
+    document.getElementById('tabSim').classList.toggle('on',!cad);
+    if(cad)ensure();
+  }
+  window.__cadRestore=function(items){
+    ensure(); var n=0;
+    (function wait(){
+      var w=frame.contentWindow;
+      if(w&&w.CAD&&w.CAD.add){
+        try{ if(!w.CAD.items().length){ items.forEach(function(o){var c=JSON.parse(JSON.stringify(o));delete c.id;w.CAD.add(c)}); w.CAD.fit&&w.CAD.fit(); } lastSent=w.CAD.items().length?w.CAD.toDXF():''; }catch(e){}
+        return;
+      }
+      if(n++<100)setTimeout(wait,100);
+    })();
+  };
+  document.getElementById('tabCad').onclick=function(){go(true)};
+  document.getElementById('tabSim').onclick=function(){go(false); if(sync(false)){var tb=document.getElementById('toast');tb.textContent='作図の変更をシミュレーションに反映しました。';tb.style.opacity=1;setTimeout(function(){tb.style.opacity=0},3000)}};
+  var lastSent='';
+  function sync(force){
+    var w=frame.contentWindow,t='';
+    try{ if(!w||!w.CAD||!w.CAD.items().length)return false; t=w.CAD.toDXF(); }catch(e){return false}
+    if(!force&&t===lastSent)return false;
+    lastSent=t; window.__pcLoad(t,'作図から',true); return true;
+  }
+  document.getElementById('sendBtn').onclick=function(){
+    var w=frame.contentWindow;
+    if(!w||!w.CAD){alert('作図画面がまだ読み込まれていません。');return}
+    if(!w.CAD.items().length){alert('作図に図形がありません。');return}
+    go(false); sync(true);
+    var tb=document.getElementById('toast'); tb.textContent='作図をシミュレーションに送りました。'; tb.style.opacity=1; setTimeout(function(){tb.style.opacity=0},3000);
+  };
+})();
+</script>
+<!--CAD_SCRIPT-->
+<!--KINDS_SCRIPTS-->
+<!--APP_SCRIPT-->
+</body>
+</html>

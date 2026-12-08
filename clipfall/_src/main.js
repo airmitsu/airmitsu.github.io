@@ -1,0 +1,1272 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { parseDXF, linkChains, faceLoops, bboxOf, sampleDXF } from './dxf.js';
+
+const $ = (id) => document.getElementById(id);
+const MAX_CLIPS = 4000;
+const CAP = 4000; // 色ごとのインスタンス上限
+const PHYS_DT = 1 / 120;
+
+async function main() {
+  try {
+    await RAPIER.init();
+  } catch (e) {
+    $('msg').textContent = '物理エンジン(WASM)を起動できませんでした: ' + e;
+    $('msg').style.display = 'block';
+    return;
+  }
+  const world = new RAPIER.World({ x: 0, y: -98, z: 0 });
+  world.timestep = PHYS_DT;
+  try { world.integrationParameters.numSolverIterations = 8; } catch (e) {}
+
+  // ---------- three.js ----------
+  const canvas = $('c');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  const prState = { v: 1 }; // 描画の細かさ(内蔵GPU向けに初期値は1)
+  const basePR = () => Math.min(window.devicePixelRatio, prState.v);
+  renderer.setPixelRatio(basePR());
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  const scene = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.55;
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 8000);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = false; // 指を離したら、すぐ止まる
+  controls.maxPolarAngle = Math.PI * 0.495;
+
+  const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 2;
+  scene.add(sun, sun.target);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb8b2a6, 0.35));
+
+  const floorMat = new THREE.ShadowMaterial({ opacity: 0.32 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  // ---------- クリップ形状 ----------
+  // 回転体(軸=Y)。ねじ山つき(hi)は、のこぎり状の断面を回す
+  const lathe = (pts, seg) => { const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg); g.deleteAttribute('uv'); return g; };
+  const screwProfile = (r, y0, y1, pitch, depth, thread) => { // 軸の先端(y0)から頭側(y1)まで
+    const pts = [[0, y0], [r * 0.55, y0], [r * 0.85, y0 + r * 0.6]];
+    if (thread) {
+      for (let y = y0 + r * 0.6; y < y1 - pitch; y += pitch) { pts.push([r, y + pitch * 0.25], [r * (1 - depth), y + pitch * 0.5], [r, y + pitch * 0.75]); }
+    }
+    pts.push([r, y1]);
+    return pts;
+  };
+  function makeBolt(L, r, headR, headH, hex, pitch, hi) {
+    const y0 = -(L + headH) / 2, y1 = y0 + L;
+    const shaft = lathe(screwProfile(r, y0, y1, pitch, 0.22, hi), hi ? 28 : 8);
+    const head = hex
+      ? new THREE.CylinderGeometry(headR, headR, headH, 6).translate(0, y1 + headH / 2, 0)
+      : lathe([[0, y1 + headH], [headR * 0.85, y1 + headH], [headR, y1 + headH * 0.7], [headR, y1], [0, y1]], hi ? 28 : 10);
+    head.deleteAttribute('uv'); if (hex) head.rotateY(Math.PI / 6);
+    const parts = [shaft, head];
+    return mergeGeometries(parts.map((p) => { const q = p.index ? p.toNonIndexed() : p; q.computeVertexNormals(); return q; }));
+  }
+  const boltCols = (L, r, headR, headH) => {
+    const y0 = -(L + headH) / 2;
+    return [
+      RAPIER.ColliderDesc.cylinder(L / 2, r).setTranslation(0, y0 + L / 2, 0),
+      RAPIER.ColliderDesc.cylinder(headH / 2, headR * 0.9).setTranslation(0, y0 + L + headH / 2, 0),
+    ];
+  };
+  const geoCache = {};
+  // ---------- 投入物の種類: kinds/*.js が ClipFall.kinds に登録したものを読み込む ----------
+  const KINDS = {};
+  const kctx = { THREE, RAPIER, mergeGeometries, util: { lathe, screwProfile, makeBolt, boltCols } };
+  for (const k of (window.ClipFall && window.ClipFall.kinds) || []) {
+    try { KINDS[k.id] = k.make(kctx); } catch (e) { console.error('投入物の読み込み失敗: ' + k.id, e); }
+  }
+  if (!Object.keys(KINDS).length) { $('msg').textContent = '投入物(kinds/)が読み込まれていません。'; $('msg').style.display = 'block'; }
+  const geoOf = (kind, q) => (geoCache[kind + q] = geoCache[kind + q] || KINDS[kind].geo(q));
+
+
+  function pipPts(pts, x, z) {
+    let ins = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i][0], zi = pts[i][1], xj = pts[j][0], zj = pts[j][1];
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) ins = !ins;
+    }
+    return ins;
+  }
+  const LID_T = 0.3;
+  const lidMat = new THREE.MeshStandardMaterial({ color: 0xd8d0c0, roughness: 0.7, metalness: 0 });
+  function toast(t) {
+    const el = $('toast');
+    el.textContent = t; el.style.opacity = 1;
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => { el.style.opacity = 0; }, 3200);
+  }
+
+  // ---------- 状態 ----------
+  const state = {
+    mode: 'throw',
+    gloss: 0.8,
+    holding: false,
+    ptr: { x: 0, y: 0, inside: false },
+    scaleMM: 1,
+    tolDXF: 0,
+    wallH: 6,
+    dxf: null, // {chains, insunits, bbox}
+    frame: null,
+    floorBody: null,
+    spawnAcc: 0,
+    removeAcc: 0,
+    cut: [],
+    confirmed: false,
+  };
+  state.kind = Object.keys(KINDS)[0];
+  $('kindSel').innerHTML = Object.keys(KINDS).map((id) => `<option value="${id}">${KINDS[id].name}</option>`).join('');
+  state.taps = [];
+  const entries = []; // 色
+  const all = []; // 全クリップ
+  let entrySeq = 0;
+
+  function makeMat(hex) {
+    return new THREE.MeshPhysicalMaterial({ color: hex, metalness: 0.55, roughness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.1 });
+  }
+  function applyGloss() {
+    const g = state.gloss;
+    for (const e of entries) {
+      e.mat.roughness = 0.7 - 0.6 * g;
+      e.mat.clearcoat = 0.2 + 0.7 * g;
+      e.mat.clearcoatRoughness = 0.02 + 0.3 * (1 - g);
+    }
+  }
+  function addEntry(hex, ratio) {
+    const mat = makeMat(hex);
+    const e = { id: ++entrySeq, hex, ratio, mat, meshes: {}, arrs: {} };
+    entries.push(e);
+    applyGloss();
+    rebuildBag();
+    renderColorRows();
+    return e;
+  }
+  // 色×種類ごとの描画用メッシュ(必要になったときに作る)
+  function meshOf(entry, kind) {
+    let m = entry.meshes[kind];
+    if (!m) {
+      m = new THREE.InstancedMesh(geoOf(kind, state.precise ? 'hi' : 'lo'), entry.mat, CAP);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.count = 0; m.castShadow = true; m.receiveShadow = $('selfShadow').checked; m.frustumCulled = false;
+      scene.add(m);
+      entry.meshes[kind] = m; entry.arrs[kind] = [];
+    }
+    return m;
+  }
+  function addBody(entry, kind, pos, rot) {
+    const K = KINDS[kind];
+    if (!K) return null;
+    const mesh = meshOf(entry, kind), arr = entry.arrs[kind];
+    if (arr.length >= CAP) return null;
+    const rb = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation(rot).setLinearDamping(0.05).setAngularDamping(0.7));
+    for (const cd of K.cols()) {
+      if (!cd) { world.removeRigidBody(rb); return null; }
+      world.createCollider(cd.setFriction(K.friction).setRestitution(0.05).setDensity(K.density), rb);
+    }
+    const c = { body: rb, entry, kind, mesh, arr, idx: arr.length, gi: all.length, x: pos.x, y: pos.y, z: pos.z, speed: 0, synced: false, t0: performance.now() };
+    arr.push(c); all.push(c);
+    mesh.count = arr.length;
+    return c;
+  }
+  function removeEntry(e) {
+    if (entries.length <= 1) return;
+    for (const arr of Object.values(e.arrs)) for (const c of arr.slice()) removeClip(c);
+    for (const m of Object.values(e.meshes)) { scene.remove(m); m.dispose(); }
+    e.mat.dispose();
+    entries.splice(entries.indexOf(e), 1);
+    rebuildBag();
+    renderColorRows();
+  }
+
+  // 配置比率: 100枚ごとの袋をシャッフルして引く
+  let bag = [];
+  function rebuildBag() {
+    bag = [];
+  }
+  function drawColor() {
+    if (!bag.length) {
+      const total = entries.reduce((s, e) => s + Math.max(0, e.ratio), 0);
+      const w = entries.map((e) => (total > 0 ? Math.max(0, e.ratio) / total : 1 / entries.length));
+      const N = 100;
+      const cnt = w.map((x) => Math.floor(x * N));
+      let rest = N - cnt.reduce((a, b) => a + b, 0);
+      const order = w.map((x, i) => [x * N - Math.floor(x * N), i]).sort((a, b) => b[0] - a[0]);
+      for (let k = 0; rest > 0; k = (k + 1) % order.length, rest--) cnt[order[k][1]]++;
+      cnt.forEach((n, i) => { for (let j = 0; j < n; j++) bag.push(entries[i]); });
+      for (let i = bag.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [bag[i], bag[j]] = [bag[j], bag[i]]; }
+    }
+    return bag.pop();
+  }
+
+  // ---------- クリップ生成・削除 ----------
+  function randQuat() {
+    const u1 = Math.random(), u2 = Math.random() * 2 * Math.PI, u3 = Math.random() * 2 * Math.PI;
+    const a = Math.sqrt(1 - u1), b = Math.sqrt(u1);
+    return { x: a * Math.sin(u2), y: a * Math.cos(u2), z: b * Math.sin(u3), w: b * Math.cos(u3) };
+  }
+  function spawnClip(x, y, z) {
+    if (all.length >= MAX_CLIPS) return false;
+    return !!addBody(drawColor(), state.kind, { x, y, z }, randQuat());
+  }
+  function restoreClip(q) {
+    const entry = entries[q.e];
+    if (!entry) return;
+    addBody(entry, q.k || 'clip', q.p, q.r);
+  }
+  function removeClip(c) {
+    const arr = c.arr;
+    const last = arr[arr.length - 1];
+    arr[c.idx] = last; last.idx = c.idx; arr.pop();
+    c.mesh.count = arr.length;
+    const gl = all[all.length - 1];
+    all[c.gi] = gl; gl.gi = c.gi; all.pop();
+    world.removeRigidBody(c.body);
+  }
+  function clearClips() {
+    for (const c of all.slice()) removeClip(c);
+  }
+
+  // ---------- 枠 ----------
+  function disposeFrame() {
+    const f = state.frame;
+    if (!f) return;
+    if (f.body) world.removeRigidBody(f.body);
+    for (const g of [f.group, f.holeGroup, f.fills, f.plateGroup]) {
+      scene.remove(g);
+      g.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    }
+    state.frame = null;
+  }
+  function disposeFloor() {
+    if (state.floorBody) { world.removeRigidBody(state.floorBody); state.floorBody = null; }
+  }
+
+  function setGeom(g, W) {
+    const [m, l] = g.children;
+    m.geometry.dispose(); l.geometry.dispose();
+    const wg = new THREE.BufferGeometry();
+    wg.setAttribute('position', new THREE.Float32BufferAttribute(W.pos, 3));
+    wg.computeVertexNormals();
+    m.geometry = wg;
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.Float32BufferAttribute(W.line, 3));
+    l.geometry = lg;
+  }
+  // 底板: 枠の外側全体 + 中抜き(島)。穴(くりぬき)=枠の内側。枠といっしょに持ち上がる。
+  function makePlate(f) {
+    const S = f.S;
+    const V = (l) => l.map((p) => new THREE.Vector2(p[0], p[1]));
+    const pieces = [{ contour: [[-S, -S], [S, -S], [S, S], [-S, S]], holes: f.loops.filter((l, i) => f.depth[i] === 0) }];
+    f.loops.forEach((l, i) => {
+      if (!f.cut[i]) pieces.push({ contour: l, holes: f.loops.filter((m, j) => f.depth[j] === f.depth[i] + 1 && pipPts(l, m[0][0], m[0][1])) });
+    });
+    f.plateHulls = [];
+    for (const pc of pieces) {
+      const verts = pc.contour.concat(...pc.holes);
+      const faces = THREE.ShapeUtils.triangulateShape(V(pc.contour), pc.holes.map(V));
+      for (const t of faces) {
+        const v = [];
+        for (const k of t) { const p = verts[k]; v.push(p[0], 0, p[1], p[0], LID_T, p[1]); }
+        f.plateHulls.push(new Float32Array(v));
+      }
+      const sh = new THREE.Shape(pc.contour.map((p) => new THREE.Vector2(p[0], -p[1])));
+      pc.holes.forEach((h) => sh.holes.push(new THREE.Path(h.map((p) => new THREE.Vector2(p[0], -p[1])))));
+      const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: LID_T, bevelEnabled: false }), lidMat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      f.plateGroup.add(mesh);
+    }
+  }
+  function addPlateColliders(f) {
+    if (!f.body) return;
+    for (const h of f.plateHulls) {
+      const cd = RAPIER.ColliderDesc.convexHull(h);
+      if (cd) world.createCollider(cd.setFriction(0.8).setRestitution(0.05), f.body);
+    }
+  }
+  // 壁の作り直し(クリップはそのまま。壁高の変更にも使う)
+  function makeWalls(f) {
+    const H = state.wallH, T = 0.3;
+    const PH = $('contain').checked ? Math.max(H, 100) : H; // 当たり判定の高さ(見た目はH)
+    if (f.body) while (f.body.numColliders() > 0) world.removeCollider(f.body.collider(0), true);
+    const WA = { pos: [], line: [] }, WH = { pos: [], line: [] };
+    let nseg = 0;
+    const add = (pts, closed, island) => {
+      const n = pts.length, m = closed ? n : n - 1;
+      const W = island ? WH : WA;
+      for (let i = 0; i < m; i++) {
+        const a = pts[i], b = pts[(i + 1) % n];
+        const dx = b[0] - a[0], dz = b[1] - a[1];
+        const len = Math.hypot(dx, dz);
+        if (len < 1e-4) continue;
+        nseg++;
+        if (f.body) {
+          const th = -Math.atan2(dz, dx);
+          world.createCollider(
+            RAPIER.ColliderDesc.cuboid(len / 2 + T / 2, PH / 2, T / 2)
+              .setTranslation((a[0] + b[0]) / 2, PH / 2, (a[1] + b[1]) / 2)
+              .setRotation({ x: 0, y: Math.sin(th / 2), z: 0, w: Math.cos(th / 2) })
+              .setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min),
+            f.body
+          );
+        }
+        W.pos.push(a[0], 0, a[1], b[0], 0, b[1], b[0], H, b[1], a[0], 0, a[1], b[0], H, b[1], a[0], H, a[1]);
+        W.line.push(a[0], H, a[1], b[0], H, b[1], a[0], 0, a[1], b[0], 0, b[1]);
+      }
+    };
+    f.loops.forEach((l, i) => add(l, true, !f.cut[i]));
+    f.open.forEach((l) => add(l, false, false));
+    setGeom(f.group, WA);
+    setGeom(f.holeGroup, WH);
+    addPlateColliders(f);
+    return nseg;
+  }
+  function applyWallOpacity() {
+    const v = parseFloat($('wallOp').value);
+    const f = state.frame;
+    if (!f) return;
+    for (const g of [f.group, f.holeGroup]) {
+      const [m, l] = g.children;
+      m.material.opacity = 0.5 * v; l.material.opacity = Math.min(1, v * 2);
+      m.visible = l.visible = v > 0.001;
+    }
+  }
+  const areaMat = new THREE.MeshBasicMaterial({ color: 0xdcebd4, toneMapped: false, side: THREE.DoubleSide });
+  const holeTex = new THREE.CanvasTexture(document.createElement('canvas'));
+  holeTex.wrapS = holeTex.wrapT = THREE.RepeatWrapping;
+  holeTex.repeat.set(0.4, 0.4);
+  holeTex.colorSpace = THREE.SRGBColorSpace;
+  const holeMat = new THREE.MeshBasicMaterial({ map: holeTex, toneMapped: false, side: THREE.DoubleSide });
+  function paintHole(hex) {
+    const cv = holeTex.image, g = cv.getContext('2d');
+    cv.width = cv.height = 64;
+    g.fillStyle = hex; g.fillRect(0, 0, 64, 64);
+    g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = 8;
+    g.beginPath();
+    for (let o = -64; o <= 64; o += 32) { g.moveTo(o, 64); g.lineTo(o + 64, 0); }
+    g.stroke();
+    holeTex.needsUpdate = true;
+  }
+  function buildFrame(keep) {
+    disposeFrame();
+    disposeFloor();
+    if (!keep) clearClips();
+    const d = state.dxf;
+    if (!d) return;
+    const k = state.scaleMM / 10; // DXF単位 -> cm
+    const cx = state.lockC ? state.lockC[0] : (d.bbox.x0 + d.bbox.x1) / 2, cy = state.lockC ? state.lockC[1] : (d.bbox.y0 + d.bbox.y1) / 2;
+    const tol = state.tolDXF;
+    const { loops, open } = faceLoops(d.chains, tol);
+    state.k = k; state.cx = cx; state.cy = cy;
+    const conv = (pts) => pts.map((p) => [(p[0] - cx) * k, -(p[1] - cy) * k]);
+    const loopsCm = loops.map(conv);
+    const openCm = open.map(conv);
+    let R = 1;
+    for (const l of loopsCm.concat(openCm)) for (const p of l) R = Math.max(R, Math.abs(p[0]), Math.abs(p[1]));
+    const S = Math.max(R * 1.8, 30);
+
+    // 床
+    const fb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(S, 0.5, S).setFriction(0.8).setRestitution(0.05), fb);
+    state.floorBody = fb;
+    floor.scale.set(S * 2, S * 2, 1);
+    state.S = S;
+    state.R = R;
+
+    // 入れ子の深さ: 0=くりぬき(枠の内側), 1=中抜き(底板が残る島), 2=くりぬき...
+    const depth = loopsCm.map((l, i) => loopsCm.reduce((n, m, j) => n + (j !== i && pipPts(m, l[0][0], l[0][1]) ? 1 : 0), 0));
+
+    const cut = loopsCm.map((_, i) => (state.cut[i] === undefined ? depth[i] % 2 === 0 : state.cut[i]));
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
+    const mkGroup = (color) => {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, roughness: 0.2 })));
+      g.add(new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color, transparent: true })));
+      scene.add(g);
+      return g;
+    };
+    const group = mkGroup(0x3c7be0);
+    const holeGroup = mkGroup(0xd0562f);
+    const plateGroup = new THREE.Group();
+    scene.add(plateGroup);
+
+    // 地面の色(くりぬき部分=クリップが残る場所)
+    const fills = new THREE.Group();
+    loopsCm.forEach((l, i) => {
+      if (!cut[i]) return;
+      const sh = new THREE.Shape(l.map((p) => new THREE.Vector2(p[0], -p[1])));
+      loopsCm.forEach((m, j) => {
+        if (depth[j] === depth[i] + 1 && pipPts(l, m[0][0], m[0][1])) sh.holes.push(new THREE.Path(m.map((p) => new THREE.Vector2(p[0], -p[1]))));
+      });
+      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(sh), areaMat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = -0.02;
+      fills.add(mesh);
+    });
+    fills.visible = $('showGround').checked;
+    scene.add(fills);
+    state.frame = { body, group, holeGroup, fills, plateGroup, lift: 0, lifting: false, gone: false, carried: false, loops: loopsCm, open: openCm, depth, cut, S };
+    makePlate(state.frame);
+    const nseg = makeWalls(state.frame);
+    applyWallOpacity();
+
+    // カメラ・光
+    const dist = Math.max(R * 2.6, 36);
+    const fk = 40 / camera.fov;
+    if (!keep) {
+      camera.position.set(0, dist * 0.85 * fk, dist * 0.7 * fk);
+      controls.target.set(0, 0, 0);
+      controls.update();
+    }
+    sun.shadow.camera.left = -S; sun.shadow.camera.right = S; sun.shadow.camera.top = S; sun.shadow.camera.bottom = -S;
+    sun.shadow.camera.near = 1; sun.shadow.camera.far = S * 6;
+    sun.shadow.camera.updateProjectionMatrix();
+    updateLight();
+    const nCut = cut.filter((x) => x).length, nIsl = cut.length - nCut;
+    const outer = loopsCm.filter((l, i) => depth[i] === 0).flat();
+    $('info').textContent = `壁で囲まれたエリア ${cut.length}か所(くりぬく ${nCut} / 残す ${nIsl}) 約${(Math.max(...outer.map((p) => p[0]), 0) * 2).toFixed(1)}×${(Math.max(...outer.map((p) => p[1]), 0) * 2).toFixed(1)} cm / 閉じていない線 ${open.length}`;
+    $('warn').textContent = open.length ? `閉じていない線が${open.length}本あります。「つなぎ許容」を大きくすると閉じるかもしれません。` : (loops.length ? '' : '閉じた輪郭が見つかりません。');
+    $('liftBtn').textContent = '枠と底板をそっと外す';
+    $('liftBtn').disabled = false;
+  }
+
+  function insideFrame(x, z) {
+    const f = state.frame;
+    if (!f || !f.loops.length || false) return true;
+    return inArea(x, z);
+  }
+  function inArea(x, z) {
+    const f = state.frame;
+    if (!f) return false;
+    let best = -1, bd = -1;
+    f.loops.forEach((l, i) => { if (f.depth[i] > bd && pipPts(l, x, z)) { best = i; bd = f.depth[i]; } });
+    return best >= 0 && f.cut[best];
+  }
+
+  // ---------- DXF読込 ----------
+  function loadDXFText(text, name, keep) {
+    const parsed = parseDXF(text);
+    if (!parsed.chains.length) {
+      $('warn').textContent = 'DXFから対応する図形(LINE/ポリライン/円弧/円)が見つかりませんでした。';
+      return;
+    }
+    state.dxfText = text;
+    const bbox = bboxOf(parsed.chains);
+    const diag = Math.hypot(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0) || 1;
+    const unitMM = { 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000, 3: 1609344, 7: 1e6, 8: 2.54e-5 }[parsed.insunits];
+    let scale = unitMM || 1;
+    const longestCm = (Math.max(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0) * scale) / 10;
+    if (!unitMM || longestCm < 12 || longestCm > 300) scale = (250 / Math.max(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0, 1e-9));
+    state.cut = [];
+    const re = keep && state.dxf && state.dxf.fromCad; // 作図からの再送: クリップ・大きさ・位置を保つ
+    if (!re) state.lockC = keep ? [(bbox.x0 + bbox.x1) / 2, (bbox.y0 + bbox.y1) / 2] : null;
+    state.dxf = { chains: parsed.chains, insunits: parsed.insunits, bbox, diag, name, stat: parsed.stat, fromCad: !!keep };
+    if (!re) { state.scaleMM = scale; state.tolDXF = diag * (keep ? 2e-3 : 1e-4); }
+    $('scale').value = fmt(scale);
+    $('tol').value = fmt(state.tolDXF);
+    $('fname').textContent = name;
+    openStep(2);
+    const sk = Object.entries(parsed.stat.skipped).map(([k, v]) => `${k}×${v}`).join(' ');
+    $('skipped').textContent = sk ? `未対応で無視: ${sk}` : '';
+    state.snap = null; $('restoreBtn').disabled = true;
+    buildFrame(!!re);
+    if (re) for (const c of all) c.body.wakeUp();
+    syncSize();
+  }
+  function fmt(v) { return Number(v.toPrecision(5)).toString(); }
+
+  // ---------- 入力 ----------
+  const ray = new THREE.Raycaster();
+  function setRay(px, py) {
+    const r = canvas.getBoundingClientRect();
+    const nx = ((px - r.left) / r.width) * 2 - 1, ny = -((py - r.top) / r.height) * 2 + 1;
+    ray.setFromCamera(new THREE.Vector2(nx, ny), camera);
+  }
+  function pileTop(x, z) {
+    let top = 0; const now = performance.now();
+    for (const c of all) {
+      if (c.speed > 12 || now - c.t0 < 700) continue; // 落ちている最中のものは、山に数えない
+      const dx = c.x - x, dz = c.z - z;
+      if (dx * dx + dz * dz < 5.8 && c.y > top) top = c.y;
+    }
+    return top + 0.2;
+  }
+  function pointerGround(flat, px, py) {
+    setRay(px ?? state.ptr.x, py ?? state.ptr.y);
+    const o = ray.ray.origin, dr = ray.ray.direction;
+    if (dr.y >= -1e-4) return null;
+    let y = 0, x = 0, z = 0;
+    for (let it = 0; it < 3; it++) {
+      const t = (y - o.y) / dr.y;
+      if (t < 0) return null;
+      x = o.x + dr.x * t; z = o.z + dr.z * t;
+      if (flat) break;
+      y = pileTop(x, z) - 0.2;
+      if (it === 2 || all.length === 0) break;
+    }
+    return { x, y, z };
+  }
+  function throwStep(px, py, Rov) {
+    const g = pointerGround(false, px, py);
+    if (!g) return false;
+    const R = Rov || parseFloat($('spread').value);
+    for (let a = 0; a < 8; a++) {
+      const ang = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R;
+      const sx = g.x + Math.cos(ang) * r, sz = g.z + Math.sin(ang) * r;
+      if (!insideFrame(sx, sz)) continue;
+      if (Math.abs(sx) > state.S - 2 || Math.abs(sz) > state.S - 2) continue;
+      const sy = g.y + 2.7 + a * 0.4 + Math.random() * 0.3; // 落下は描かない: 山のすぐ上から
+      let bad = false;
+      for (const c of all) {
+        const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz;
+        if (dx * dx + dy * dy + dz * dz < 5.3) { bad = true; break; }
+      }
+      if (bad) continue;
+      return spawnClip(sx, sy, sz);
+    }
+    return false;
+  }
+  // 一括投入: くりぬき範囲に、まとめて降らせる
+  const recent = [];
+  function bulkStep(budget) {
+    const f = state.frame, B = state.bulk;
+    if (!f || !B || f.gone) { state.bulk = null; return; }
+    for (let k = 0; k < budget && B.left > 0; k++) {
+      let ok = false;
+      for (let a = 0; a < 30 && !ok; a++) {
+        const sx = B.x0 + Math.random() * (B.x1 - B.x0), sz = B.z0 + Math.random() * (B.z1 - B.z0);
+        if (!inArea(sx, sz)) continue;
+        const sy = pileTop(sx, sz) + 2.7 + (a % 6) * 0.4 + Math.random() * 0.3;
+        let bad = false;
+        for (const r of recent) { const dx = r[0] - sx, dy = r[1] - sy, dz = r[2] - sz; if (dx * dx + dy * dy + dz * dz < 5.3) { bad = true; break; } }
+        if (bad) continue;
+        if (!spawnClip(sx, sy, sz)) { B.left = 0; break; }
+        recent.push([sx, sy, sz]); if (recent.length > 40) recent.shift();
+        ok = true;
+      }
+      B.left--;
+      if (!ok && B.left <= 0) break;
+    }
+    if (B.left <= 0) { state.bulk = null; toast('一括投入が終わりました。'); }
+    $('bulkBtn').textContent = state.bulk ? `投入中… 残り${state.bulk.left}` : 'くりぬき範囲に一括投入';
+  }
+  // 枠の高さまで一瞬で埋める: 層ごとに並べて落とし、画面に出さずに物理を先に進めて落ち着かせる
+  function settleNow(maxMs) {
+    const t0 = performance.now(), dt0 = world.timestep;
+    world.timestep = 1 / 80;
+    for (let i = 0; i < 2000 && performance.now() - t0 < maxMs; i++) {
+      world.step();
+      if (i % 15 === 14) { let awake = 0; for (const c of all) if (!c.body.isSleeping()) awake++; if (awake === 0) break; }
+    }
+    world.timestep = dt0;
+  }
+  function topOfPile() {
+    let t = 0;
+    for (const c of all) { const y = c.body.translation().y; if (y > t) t = y; }
+    return t;
+  }
+  function pileTopP(q) {
+    if (!all.length) return 0;
+    const ys = all.map((c) => c.body.translation().y).sort((m, n) => m - n);
+    return ys[Math.min(ys.length - 1, Math.floor(ys.length * q))];
+  }
+  let filling = false;
+  async function fillInstant() {
+    if (filling) return;
+    const f = state.frame;
+    if (!f || f.gone || f.carried) { toast('いまは埋められません。'); return; }
+    if (!f.cut.some((c) => c)) { toast('くりぬきのエリアがありません。'); return; }
+    const R = KINDS[state.kind].rad, step = R * 2 * 1.02, H = state.wallH;
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    f.loops.forEach((l, i) => { if (f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
+    const cells = [];
+    for (let x = x0 + R * 0.6; x < x1; x += step) for (let z = z0 + R * 0.6; z < z1; z += step) if (inArea(x, z) && inArea(x + R * 0.5, z) && inArea(x - R * 0.5, z) && inArea(x, z + R * 0.5) && inArea(x, z - R * 0.5)) cells.push([x, z]);
+    if (!cells.length) { toast('エリアが小さすぎます。'); return; }
+    filling = true;
+    const A = cells.length * step * step; // 埋める面積の目安
+    const t0 = performance.now();
+    const MAXR = 10;
+    let round = 0, top = 0;
+    // 実際に落ち着いた山の密度を測って、足りない高さぶんの個数を決める(1回で足りなければ繰り返す)
+    for (; round < MAXR && all.length < MAX_CLIPS; round++) {
+      top = pileTopP(0.97);
+      if (round > 0 && top >= H - 0.2) break;
+      if (performance.now() - t0 > 30000) break;
+      let rho = 0.08; // 1cm^3あたりの個数(最初の目安。2回目以降は実測)
+      if (all.length > 20) rho = Math.min(0.5, all.length / (A * Math.max(pileTopP(0.9) + 0.5, 1)));
+      let n = Math.ceil(rho * A * Math.max(H - (round ? top : 0), 0.5) * (round ? 1.1 : 1.0));
+      n = Math.min(n, MAX_CLIPS - all.length);
+      toast(`埋めています… ${round + 1}回目(${all.length}個 / 高さ ${top.toFixed(1)}/${H} cm)`);
+      await new Promise((r) => setTimeout(r, 30));
+      const layers = Math.ceil(n / cells.length);
+      let placed = 0;
+      for (let li = 0; li < layers && placed < n; li++) {
+        const y = Math.max(top, 0) + R + 0.5 + li * step;
+        const idx = cells.map((_, i) => i).sort(() => Math.random() - 0.5);
+        for (const i of idx) {
+          if (placed >= n) break;
+          const [cx, cz] = cells[i];
+          if (addBody(drawColor(), state.kind, { x: cx + (Math.random() - 0.5) * 0.3, y, z: cz + (Math.random() - 0.5) * 0.3 }, randQuat())) placed++;
+        }
+      }
+      settleNow(5000);
+    }
+    // 枠の高さより上にはみ出した分は取り除く
+    for (const c of all.slice()) if (c.body.translation().y > H) removeClip(c);
+    for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
+    state.dirtyAll = true;
+    filling = false;
+    toast(`枠の高さまで埋めました(${all.length}個・${round}回で・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
+  }
+  $('fillBtn').addEventListener('click', () => { if (state.precise) { toast('精密表示の間は操作できません。'); return; } setTimeout(fillInstant, 40); });
+  // 精密表示(確認用): 細かい形に切り替えて見るだけ。操作と物理は止める
+  // ---- 回転・移動・ズーム中は簡略表示 + 物理を止める ----
+  let orbitT = 0;
+  const lightView = (on) => {
+    state.orbit = on;
+    renderer.setPixelRatio(on ? basePR() * 0.55 : basePR());
+    resize();
+    if (state.precise) for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, on ? 'lo' : 'hi');
+  };
+  $('prSlider').addEventListener('input', () => { state.prTouched = true; prState.v = parseFloat($('prSlider').value); $('prVal').textContent = prState.v.toFixed(2); renderer.setPixelRatio(basePR()); resize(); });
+  controls.addEventListener('start', () => { clearTimeout(orbitT); if (!state.orbit) lightView(true); });
+  controls.addEventListener('end', () => { clearTimeout(orbitT); orbitT = setTimeout(() => lightView(false), 250); });
+
+  let modeBefore = 'throw';
+  $('preciseOn').addEventListener('change', () => {
+    const on = $('preciseOn').checked;
+    state.precise = on;
+    for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, on ? 'hi' : 'lo');
+    if (on) { modeBefore = state.mode; state.bulk = null; if (state.frame) state.frame.lifting = false; setMode('camera'); toast('精密表示です。見るだけで、置く・消す・外す操作はできません。'); }
+    else { setMode(modeBefore === 'camera' ? 'throw' : modeBefore); state.dirtyAll = true; }
+  });
+  function wakeNear(x, y, z) {
+    for (const c of all) { const dx = c.x - x, dy = c.y - y, dz = c.z - z; if (dx * dx + dy * dy + dz * dz < 36) c.body.wakeUp(); }
+  }
+  function removeStep(budget) {
+    setRay(state.ptr.x, state.ptr.y);
+    const o = ray.ray.origin, dr = ray.ray.direction;
+    const Rr = parseFloat($('rradius').value);
+    const cand = [];
+    for (const c of all) {
+      const vx = c.x - o.x, vy = c.y - o.y, vz = c.z - o.z;
+      const t = vx * dr.x + vy * dr.y + vz * dr.z;
+      if (t < 0) continue;
+      const d2 = vx * vx + vy * vy + vz * vz - t * t;
+      if (d2 < Rr * Rr) cand.push([t, c]);
+    }
+    cand.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < Math.min(budget, cand.length); i++) { const c = cand[i][1]; const px = c.x, py = c.y, pz = c.z; removeClip(c); wakeNear(px, py, pz); }
+  }
+
+  // ---------- くりぬき/中抜きの描き足し ----------
+  const lidMsg = (t) => { $('holeMsg').textContent = t; };
+
+  function groundAt(px, py) {
+    setRay(px, py);
+    const o = ray.ray.origin, d = ray.ray.direction;
+    if (d.y >= -1e-6) return null;
+    const t = (0.3 - o.y) / d.y;
+    return [o.x + d.x * t, o.z + d.z * t];
+  }
+  function holeDown(e) {
+    const f = state.frame;
+    if (!f) return;
+    if (f.carried || f.gone) { lidMsg('枠を外し始めたあとは変更できません。「外す前に戻す」を押してね。'); return; }
+    const g = groundAt(e.clientX, e.clientY);
+    if (!g) return;
+    let best = -1, bd = -1;
+    f.loops.forEach((l, i) => { if (f.depth[i] > bd && pipPts(l, g[0], g[1])) { best = i; bd = f.depth[i]; } });
+    if (best < 0) { lidMsg('壁で囲まれたエリアの中をクリックしてね。'); return; }
+    state.cut[best] = state.mode === 'lid';
+    buildFrame(true);
+    for (const c of all) c.body.wakeUp();
+    lidMsg(state.cut[best] ? 'くりぬきました(クリップが残る場所)。' : '埋めました(底板が残り、枠といっしょに持ち上がります)。');
+  }
+  $('lidColor').addEventListener('input', () => lidMat.color.set($('lidColor').value));
+  $('contain').addEventListener('change', () => { const f = state.frame; if (f && !f.gone) makeWalls(f); });
+  function openStep(n) { const e = $('st' + n); if (e) e.open = true; }
+  // アコーディオン: 1つ開くと、ほかは閉じる
+  document.querySelectorAll('details.acc').forEach((d) => d.addEventListener('toggle', () => {
+    if (d.open) document.querySelectorAll('details.acc').forEach((o) => { if (o !== d) o.open = false; });
+  }));
+  // フローティングウィンドウ
+  for (const b of document.querySelectorAll('[data-fw]')) b.addEventListener('click', () => {
+    const w = $(b.dataset.fw);
+    const show = w.style.display === 'none';
+    w.style.display = show ? 'block' : 'none';
+    b.classList.toggle('on', show);
+  });
+  document.querySelectorAll('.fw').forEach((w) => {
+    const h = w.querySelector('.fwh');
+    let ox = 0, oy = 0, drag = false;
+    h.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      drag = true;
+      const r = w.getBoundingClientRect();
+      ox = e.clientX - r.left; oy = e.clientY - r.top;
+      w.style.right = 'auto'; w.style.left = r.left + 'px'; w.style.top = r.top + 'px';
+      h.setPointerCapture(e.pointerId);
+    });
+    h.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      w.style.left = Math.max(0, Math.min(window.innerWidth - 60, e.clientX - ox)) + 'px';
+      w.style.top = Math.max(0, Math.min(window.innerHeight - 30, e.clientY - oy)) + 'px';
+    });
+    h.addEventListener('pointerup', () => { drag = false; });
+    w.querySelector('.fwmin').addEventListener('click', () => w.classList.toggle('min'));
+  });
+  $('openOps').addEventListener('click', () => { $('fwOps').style.display = 'block'; document.querySelector('[data-fw=fwOps]').classList.add('on'); });
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('pointerdown', (e) => {
+    state.ptr.x = e.clientX; state.ptr.y = e.clientY; state.ptr.inside = true;
+    if (state.precise && e.button === 0 && ['throw', 'remove', 'lid', 'fill'].includes(state.mode)) { toast('精密表示の間は操作できません。'); return; }
+    if ((state.mode === 'lid' || state.mode === 'fill') && e.button === 0) { holeDown(e); return; }
+    if ((state.mode === 'throw' || state.mode === 'remove') && e.button === 0) {
+      if (state.mode === 'throw') {
+        // タップ1回で、指定した数だけ投入する(押し続けない)
+        const n = Math.max(1, Math.min(300, parseInt($('tapN').value) || 1));
+        state.taps.push({ left: n, tries: n * 10, x: e.clientX, y: e.clientY, R: Math.max(parseFloat($('spread').value), 1.1 * Math.sqrt(n)) });
+      } else {
+        state.holding = true;
+        canvas.setPointerCapture(e.pointerId);
+        removeStep(1);
+      }
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => { state.ptr.x = e.clientX; state.ptr.y = e.clientY; state.ptr.inside = true; });
+  canvas.addEventListener('pointerleave', () => { if (!state.holding) state.ptr.inside = false; });
+  const stopHold = () => { state.holding = false; };
+  canvas.addEventListener('pointerup', stopHold);
+  canvas.addEventListener('pointercancel', stopHold);
+
+  function setMode(m) {
+    state.mode = m;
+    for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('on', b.dataset.mode === m);
+    const cam = m === 'camera';
+    const pan = m === 'pan';
+    controls.mouseButtons = { LEFT: cam ? THREE.MOUSE.ROTATE : pan ? THREE.MOUSE.PAN : -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: cam || pan ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE };
+    controls.touches = { ONE: cam ? THREE.TOUCH.ROTATE : pan ? THREE.TOUCH.PAN : -1, TWO: THREE.TOUCH.DOLLY_PAN };
+    controls.screenSpacePanning = true;
+    canvas.style.cursor = cam || pan ? 'grab' : 'crosshair';
+  }
+  for (const b of document.querySelectorAll('[data-mode]')) b.addEventListener('click', () => { if (state.precise && !['pan', 'camera'].includes(b.dataset.mode)) { toast('精密表示の間は操作できません。'); return; } setMode(b.dataset.mode); });
+  setMode('throw');
+
+  // カーソルリング
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.93, 1, 56),
+    new THREE.MeshBasicMaterial({ color: 0x2f7cf6, transparent: true, opacity: 0.9, depthTest: false })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.renderOrder = 10;
+  scene.add(ring);
+
+  // ---------- UI ----------
+  function renderColorRows() {
+    const box = $('colors');
+    box.innerHTML = '';
+    const total = entries.reduce((s, e) => s + Math.max(0, e.ratio), 0) || 1;
+    for (const e of entries) {
+      const row = document.createElement('div');
+      row.className = 'crow';
+      const col = document.createElement('input');
+      col.type = 'color'; col.value = e.hex;
+      col.addEventListener('input', () => { e.hex = col.value; e.mat.color.set(col.value); });
+      const rt = document.createElement('input');
+      rt.type = 'number'; rt.min = 0; rt.step = 1; rt.value = e.ratio;
+      const pc = document.createElement('span');
+      pc.className = 'pc'; pc.textContent = Math.round((Math.max(0, e.ratio) / total) * 100) + '%';
+      rt.addEventListener('input', () => { e.ratio = Math.max(0, parseFloat(rt.value) || 0); rebuildBag(); const t = entries.reduce((s, x) => s + x.ratio, 0) || 1; document.querySelectorAll('.pc').forEach((el, i) => { el.textContent = Math.round((entries[i].ratio / t) * 100) + '%'; }); });
+      const del = document.createElement('button');
+      del.textContent = '×'; del.className = 'x'; del.title = 'この色を削除(その色のクリップも消えます)';
+      del.addEventListener('click', () => removeEntry(e));
+      row.append(col, document.createTextNode('比'), rt, pc, del);
+      box.append(row);
+    }
+  }
+  addEntry('#c9ced6', 4);
+  addEntry('#e0392e', 3);
+  addEntry('#2f6fd6', 2);
+
+  $('addColor').addEventListener('click', () => {
+    const pal = ['#f2b01e', '#2aa84a', '#8e44ad', '#ff7aa8', '#18a5b0', '#222222'];
+    addEntry(pal[entries.length % pal.length], 1);
+  });
+  $('kindSel').addEventListener('change', () => { state.kind = $('kindSel').value; });
+  $('gloss').addEventListener('input', () => { state.gloss = parseFloat($('gloss').value); applyGloss(); });
+  function updateLight() {
+    const az = (parseFloat($('az').value) * Math.PI) / 180, el = (parseFloat($('el').value) * Math.PI) / 180;
+    const D = (state.S || 60) * 2.5;
+    sun.position.set(Math.cos(el) * Math.sin(az) * D, Math.sin(el) * D, Math.cos(el) * Math.cos(az) * D);
+    sun.target.position.set(0, 0, 0);
+    sun.intensity = parseFloat($('inten').value);
+  }
+  for (const id of ['az', 'el', 'inten']) $(id).addEventListener('input', updateLight);
+  const longestDXF = () => { const b = state.dxf.bbox; return Math.max(b.x1 - b.x0, b.y1 - b.y0, 1e-9); };
+  const syncSize = () => {
+    if (!state.dxf) return;
+    const cm = (longestDXF() * state.scaleMM) / 10;
+    $('sizeLbl').textContent = cm.toFixed(1) + ' cm';
+    $('scale').value = fmt(state.scaleMM);
+    $('sizecm').max = Math.max(120, Math.ceil(cm * 2)); $('sizecm').value = cm;
+  };
+  window.__sync = syncSize;
+  const adjust = () => {
+    const f = state.frame;
+    if (f && (f.carried || f.gone)) { toast('枠を外し始めたあとは調整できません。「外す前に戻す」を押してね。'); syncSize(); return false; }
+    return true;
+  };
+  const rebuildKeep = () => { buildFrame(true); for (const c of all) c.body.wakeUp(); syncSize(); };
+  $('scale').addEventListener('input', () => { const v = parseFloat($('scale').value); if (v > 0 && state.dxf && adjust()) { state.scaleMM = v; rebuildKeep(); } });
+  $('sizecm').addEventListener('input', () => {
+    if (!state.dxf || !adjust()) return;
+    state.scaleMM = (parseFloat($('sizecm').value) * 10) / longestDXF();
+    rebuildKeep();
+  });
+  $('tol').addEventListener('change', () => { const v = parseFloat($('tol').value); if (v >= 0 && state.dxf && adjust()) { state.tolDXF = v; rebuildKeep(); } });
+  $('wallh').addEventListener('change', () => {
+    const v = parseFloat($('wallh').value);
+    if (!(v > 0)) return;
+    if (state.frame && (state.frame.carried || state.frame.gone)) { toast('枠を外し始めたあとは調整できません。'); return; }
+    state.wallH = v;
+    const f = state.frame;
+    if (!f) buildFrame(); else if (!f.gone) makeWalls(f);
+  });
+  $('wallOp').addEventListener('input', applyWallOpacity);
+  $('clear').addEventListener('click', clearClips);
+  $('bulkBtn').addEventListener('click', () => {
+    if (state.precise) { toast('精密表示の間は操作できません。'); return; }
+    const f = state.frame;
+    if (state.bulk) { state.bulk = null; $('bulkBtn').textContent = 'くりぬき範囲に一括投入'; return; }
+    if (!f || f.gone || f.carried) { toast('いまは投入できません。'); return; }
+    const n = Math.max(1, Math.min(MAX_CLIPS, parseInt($('bulkN').value) || 0));
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    f.loops.forEach((l, i) => { if (f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
+    if (!f.cut.some((c) => c)) { toast('くりぬきのエリアがありません。'); return; }
+    state.bulk = { left: n, x0, x1, z0, z1 };
+  });
+  $('restoreBtn').addEventListener('click', () => {
+    if (!state.snap) return;
+    const snap = state.snap;
+    clearClips();
+    buildFrame(true);
+    for (const q of snap) restoreClip(q);
+    state.snap = null;
+    $('restoreBtn').disabled = true;
+    toast('外す前の状態に戻しました。');
+  });
+  $('liftBtn').addEventListener('click', () => {
+    if (state.precise) { toast('精密表示の間は操作できません。'); return; }
+    const f = state.frame;
+    if (!f || f.gone) return;
+    if (!f.lifting && !f.carried) { state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; }); $('restoreBtn').disabled = false; f.carried = true; for (const c of all) c.carried = !inArea(c.x, c.z); }
+    f.lifting = !f.lifting;
+    $('liftBtn').textContent = f.lifting ? '一時停止' : '枠と底板をそっと外す';
+  });
+  $('sample').addEventListener('click', () => loadDXFText(sampleDXF(), 'サンプル(丸角の枠+円の島)'));
+  $('file').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (f) loadDXFText(new TextDecoder().decode(await f.arrayBuffer()), f.name);
+    e.target.value = '';
+  });
+  window.addEventListener('dragover', (e) => { e.preventDefault(); $('drop').style.display = 'flex'; });
+  window.addEventListener('dragleave', (e) => { if (e.target === $('drop') || !e.relatedTarget) $('drop').style.display = 'none'; });
+  window.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    $('drop').style.display = 'none';
+    const f = e.dataTransfer.files[0];
+    if (f) loadDXFText(new TextDecoder().decode(await f.arrayBuffer()), f.name);
+  });
+  $('toggle').addEventListener('click', () => $('panel').classList.toggle('closed'));
+
+  // ---- 色分け・表示 ----
+  const paintArea = () => areaMat.color.set($('areaColor').value);
+  $('areaColor').addEventListener('input', paintArea);
+  $('showGround').addEventListener('change', () => { if (state.frame) state.frame.fills.visible = $('showGround').checked; });
+  paintArea(); paintHole('#999999');
+
+  // ---- 影のON/OFF ----
+  function applyShadow() {
+    const g = $('shadowOn').checked, me = $('selfShadow').checked;
+    renderer.shadowMap.enabled = g || me;
+    sun.castShadow = g || me;
+    floor.visible = g;
+    for (const e of entries) for (const m of Object.values(e.meshes)) m.receiveShadow = me;
+    for (const e of entries) e.mat.needsUpdate = true;
+    lidMat.needsUpdate = true;
+  }
+  $('shadowOn').addEventListener('change', applyShadow);
+  $('selfShadow').addEventListener('change', applyShadow);
+  applyShadow();
+
+  // ---- 視点 ----
+  const homeView = (top) => {
+    const R = state.R || 15;
+    const d = Math.max(R * 2.6, 36) * (40 / camera.fov);
+    controls.target.set(0, 0, 0);
+    camera.position.set(0, top ? d : d * 0.85, top ? 0.001 : d * 0.7);
+    controls.update();
+  };
+  $('vOblique').addEventListener('click', () => homeView(false));
+  $('vTop').addEventListener('click', () => homeView(true));
+  $('fov').addEventListener('input', () => {
+    const nf = parseFloat($('fov').value);
+    const dist = camera.position.distanceTo(controls.target);
+    const nd = (dist * Math.tan((camera.fov * Math.PI) / 360)) / Math.tan((nf * Math.PI) / 360);
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    camera.fov = nf;
+    camera.position.copy(controls.target).addScaledVector(dir, nd);
+    camera.updateProjectionMatrix();
+    controls.update();
+  });
+
+  // ---- 透過PNG出力 ----
+  let lastBlobUrl = null, lastBlob = null;
+  function exportPNG() {
+    const gl = renderer.getContext();
+    const maxSize = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), 8192);
+    let W = Math.max(200, Math.min(maxSize, parseInt($('outW').value) || 2000));
+    const aspect = canvas.clientWidth / canvas.clientHeight;
+    let H = Math.round(W / aspect);
+    if (H > maxSize) { H = maxSize; W = Math.round(H * aspect); }
+    const f = state.frame;
+    const keep = { ring: ring.visible, fr: f && f.group.visible, ho: f && f.holeGroup.visible, fi: f && f.fills.visible, sh: floor.visible, pl: f && f.plateGroup.visible };
+    ring.visible = false;
+    if (f) {
+      if (!$('outFrame').checked) { f.group.visible = false; f.holeGroup.visible = false; }
+      f.fills.visible = $('outGround').checked;
+    }
+    floor.visible = $('outShadow').checked && $('shadowOn').checked;
+    if (f && !f.gone) f.plateGroup.visible = $('outLid').checked;
+    for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, 'hi');
+    renderer.setPixelRatio(1);
+    renderer.setSize(W, H, false);
+    renderer.render(scene, camera);
+    for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, state.precise ? 'hi' : 'lo');
+    canvas.toBlob((blob) => {
+      if (!blob) { $('msg').textContent = '画像を作れませんでした(サイズを小さくしてみて)。'; $('msg').style.display = 'block'; return; }
+      if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+      lastBlob = blob; lastBlobUrl = URL.createObjectURL(blob);
+      $('pvImg').src = lastBlobUrl;
+      $('pvInfo').textContent = `${W} × ${H} px / 背景透過PNG`;
+      $('preview').style.display = 'flex';
+    }, 'image/png');
+    // 元に戻す
+    ring.visible = keep.ring;
+    if (f) { f.group.visible = keep.fr; f.holeGroup.visible = keep.ho; f.fills.visible = keep.fi; }
+    floor.visible = keep.sh;
+    if (f) f.plateGroup.visible = keep.pl;
+    renderer.setPixelRatio(basePR());
+    resize();
+  }
+  $('exportBtn').addEventListener('click', exportPNG);
+  $('pvClose').addEventListener('click', () => { $('preview').style.display = 'none'; });
+  $('pvSave').addEventListener('click', async () => {
+    if (!lastBlob) return;
+    const name = 'paperclips_' + new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19) + '.png';
+    $('pvNote').textContent = '';
+    try {
+      const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+      if (dl) { await dl.save({ filename: name, data: lastBlob }); return; }
+    } catch (e) {
+      if (e && e.code === 'declined') return;
+    }
+    try {
+      const a = document.createElement('a');
+      a.href = lastBlobUrl; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) {}
+    $('pvNote').textContent = '保存できないときは、画像を右クリック(スマホは長押し)して保存してね。';
+  });
+  $('pvCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': lastBlob })]);
+      $('pvNote').textContent = 'クリップボードにコピーしました。';
+    } catch (e) { $('pvNote').textContent = 'コピーできませんでした。右クリックで保存してね。'; }
+  });
+
+  function resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- ループ ----------
+  const m4 = new THREE.Matrix4(), vp = new THREE.Vector3(), vq = new THREE.Quaternion(), vs = new THREE.Vector3(1, 1, 1);
+  let last = performance.now(), acc = 0, fpsT = 0, fpsN = 0;
+  function stepPhysics() {
+    const f = state.frame;
+    if (f && f.lifting && !f.gone) {
+      const sp = parseFloat($('liftspeed').value);
+      f.lift += sp * PHYS_DT;
+      f.body.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
+      if (f.lift > (parseFloat($('wallh').value) || state.wallH || 6) * 1.5) {
+        const stray = all.filter((c) => c.carried);
+        for (const c of stray) removeClip(c);
+        world.removeRigidBody(f.body);
+        f.body = null;
+        f.gone = true;
+        f.group.visible = f.holeGroup.visible = f.plateGroup.visible = false;
+        f.lifting = false;
+        for (const c of all) c.body.wakeUp();
+        $('liftBtn').textContent = '枠と底板は外れました';
+        $('liftBtn').disabled = true;
+        toast(`枠と底板を外しました${stray.length ? '(底板の上のクリップ ' + stray.length + '個はいっしょに取り除きました)' : ''}。`);
+      }
+    }
+    world.step();
+  }
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    acc += dt;
+    let n = 0;
+    if (state.precise || state.orbit) acc = 0;
+    while (acc >= PHYS_DT && n < 3) { stepPhysics(); acc -= PHYS_DT; n++; }
+    if (acc > PHYS_DT) acc = 0;
+    const f = state.frame;
+    if (f) {
+      if (f.group.visible) { f.group.position.y = f.lift; f.holeGroup.position.y = f.lift; f.plateGroup.position.y = f.lift; }
+    }
+
+    if (state.bulk) bulkStep(10);
+
+    // 投入(タップ分を少しずつ)・除去(押している間)
+    if (state.taps.length) {
+      let budget = 8;
+      const T = state.taps[0];
+      while (budget-- > 0 && T.left > 0 && T.tries > 0) { T.tries--; if (throwStep(T.x, T.y, T.R)) T.left--; }
+      if (T.left <= 0 || T.tries <= 0) state.taps.shift();
+    }
+    if (state.holding && state.mode === 'remove') {
+      state.removeAcc += 60 * dt;
+      const b = Math.floor(state.removeAcc);
+      if (b > 0) { state.removeAcc -= b; removeStep(b); }
+    } else { state.removeAcc = 0; }
+
+    // 同期
+    let dirty = false;
+    for (const c of all) {
+      const b = c.body;
+      const sl = b.isSleeping();
+      if (sl && c.synced) continue;
+      dirty = true;
+      const t = b.translation(), r = b.rotation();
+      c.speed = sl ? 0 : Math.hypot(t.x - c.x, t.y - c.y, t.z - c.z) / Math.max(dt, 1e-3);
+      c.x = t.x; c.y = t.y; c.z = t.z;
+      c.synced = sl;
+      vp.set(t.x, t.y, t.z); vq.set(r.x, r.y, r.z, r.w);
+      m4.compose(vp, vq, vs);
+      c.mesh.setMatrixAt(c.idx, m4);
+      if (t.y < -40) c.kill = true;
+    }
+    if (dirty || state.dirtyAll) { for (const e of entries) for (const m of Object.values(e.meshes)) m.instanceMatrix.needsUpdate = true; state.dirtyAll = false; }
+    for (let i = all.length - 1; i >= 0; i--) if (all[i].kill) removeClip(all[i]);
+
+    // リング
+    if ((state.mode === 'throw' || state.mode === 'remove') && state.ptr.inside) {
+      const g = pointerGround(true);
+      if (g) {
+        const rad = state.mode === 'throw' ? parseFloat($('spread').value) : parseFloat($('rradius').value);
+        ring.visible = true;
+        ring.position.set(g.x, g.y + 0.05, g.z);
+        ring.scale.setScalar(Math.max(rad, 0.2));
+        const ok = state.mode === 'remove' || insideFrame(g.x, g.z);
+        ring.material.color.set(state.mode === 'remove' ? 0xe0392e : ok ? 0x2f7cf6 : 0x999999);
+      } else ring.visible = false;
+    } else ring.visible = false;
+
+    controls.update();
+    renderer.render(scene, camera);
+    fpsN++; fpsT += dt;
+    if (fpsT > 0.5) {
+      $('stat').textContent = `クリップ ${all.length} 個 / ${(fpsN / fpsT).toFixed(0)} fps`;
+      fpsN = 0; fpsT = 0;
+    }
+  }
+
+  // ---------- 途中保存(自動保存 + ファイル) ----------
+  const DBN = 'pcsim', STO = 's';
+  const idb = () => new Promise((res, rej) => { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore(STO); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const idbPut = async (k, v) => { const d = await idb(); return new Promise((res, rej) => { const t = d.transaction(STO, 'readwrite'); t.objectStore(STO).put(v, k); t.oncomplete = () => { d.close(); res(); }; t.onerror = () => rej(t.error); }); };
+  const idbGet = async (k) => { const d = await idb(); return new Promise((res, rej) => { const t = d.transaction(STO, 'readonly'); const r = t.objectStore(STO).get(k); r.onsuccess = () => { d.close(); res(r.result); }; r.onerror = () => rej(r.error); }); };
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  let cadSaved = null;
+  const cadWin = () => { const fr = document.getElementById('cadFrame'); return fr && fr.contentWindow && fr.contentWindow.CAD ? fr.contentWindow : null; };
+  function cadItemsNow() { const w = cadWin(); if (!w) return cadSaved; try { const it = w.CAD.items(); return it.length ? JSON.parse(JSON.stringify(it)) : cadSaved; } catch (e) { return cadSaved; } }
+  function snapshot() {
+    const f = state.frame;
+    const mid = f && f.carried && !f.gone && state.snap; // 外している途中は、外す前の状態を保存
+    const clips = mid
+      ? state.snap.map((q) => [q.e, q.k || 'clip', r4(q.p.x), r4(q.p.y), r4(q.p.z), r4(q.r.x), r4(q.r.y), r4(q.r.z), r4(q.r.w)])
+      : all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return [entries.indexOf(c.entry), c.kind, r4(p.x), r4(p.y), r4(p.z), r4(r.x), r4(r.y), r4(r.z), r4(r.w)]; });
+    const cad = cadItemsNow();
+    if (cad) cadSaved = cad;
+    return {
+      v: 1, ts: Date.now(), dxf: state.dxfText || null, name: state.dxf ? state.dxf.name : '', fromCad: !!(state.dxf && state.dxf.fromCad),
+      scaleMM: state.scaleMM, tol: state.tolDXF, lockC: state.lockC || null, cut: state.cut.slice(),
+      wallH: $('wallh').value, contain: $('contain').checked, gone: !!(f && f.gone),
+      kind: state.kind, gloss: state.gloss, colors: entries.map((e) => ({ hex: e.hex, ratio: e.ratio })), clips, cad,
+    };
+  }
+  function markGone(f) {
+    if (f.body) { world.removeRigidBody(f.body); f.body = null; }
+    f.gone = true; f.lifting = false;
+    f.group.visible = f.holeGroup.visible = f.plateGroup.visible = false;
+    $('liftBtn').textContent = '枠と底板は外れました'; $('liftBtn').disabled = true;
+  }
+  function applySnapshot(s) {
+    if (!s || s.v !== 1) { toast('保存データの形式が違います。'); return false; }
+    clearClips();
+    for (const e of entries.slice()) { for (const m of Object.values(e.meshes)) { scene.remove(m); m.dispose(); } e.mat.dispose(); }
+    entries.length = 0;
+    for (const c of s.colors && s.colors.length ? s.colors : [{ hex: '#c9ced6', ratio: 1 }]) addEntry(c.hex, c.ratio);
+    state.gloss = s.gloss ?? state.gloss; $('gloss').value = state.gloss; applyGloss();
+    state.kind = KINDS[s.kind] ? s.kind : Object.keys(KINDS)[0]; $('kindSel').value = state.kind;
+    if (s.dxf) {
+      loadDXFText(s.dxf, s.name || '保存データ', !!s.fromCad);
+      state.scaleMM = s.scaleMM; state.tolDXF = s.tol; state.lockC = s.lockC; state.cut = (s.cut || []).slice();
+      $('wallh').value = s.wallH; state.wallH = parseFloat(s.wallH) || state.wallH; $('contain').checked = !!s.contain;
+      $('tol').value = fmt(state.tolDXF);
+      buildFrame(true);
+      syncSize();
+    }
+    for (const q of s.clips || []) restoreClip({ e: q[0], k: q[1], p: { x: q[2], y: q[3], z: q[4] }, r: { x: q[5], y: q[6], z: q[7], w: q[8] } });
+    const f = state.frame;
+    state.snap = null; $('restoreBtn').disabled = true; $('liftBtn').disabled = false; $('liftBtn').textContent = '枠と底板をそっと外す';
+    if (f && s.gone) markGone(f);
+    for (const c of all) c.body.wakeUp();
+    state.dirtyAll = true;
+    if (s.cad && window.__cadRestore) window.__cadRestore(s.cad);
+    return true;
+  }
+  const savedLabel = (s) => { const d = new Date(s.ts); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  let lastSig = '', saving = false, firstWrite = true, pendingOld = null;
+  function sigNow() {
+    const f = state.frame;
+    let a = 0;
+    for (const c of all) a += c.x * 1.3 + c.y * 1.7 + c.z * 1.1;
+    const cad = cadWin(); let cl = 0;
+    if (cad) try { cl = JSON.stringify(cad.CAD.items()).length; } catch (e) {}
+    return [all.length, a.toFixed(2), state.cut.join(''), state.scaleMM, state.tolDXF, $('wallh').value, !!(f && f.gone), entries.map((e) => e.hex + e.ratio).join(), state.kind, cl, state.dxfText ? state.dxfText.length : 0].join('|');
+  }
+  async function saveNow(force) {
+    if (saving || state.precise) return false;
+    if (!state.dxf && !all.length) return false;
+    const sg = sigNow();
+    if (!force && sg === lastSig) return false;
+    saving = true;
+    try {
+      if (firstWrite && pendingOld) { await idbPut('prev', pendingOld); }
+      firstWrite = false;
+      const snap = snapshot();
+      await idbPut('auto', snap);
+      lastSig = sg;
+      $('saveStat').textContent = '自動保存 ' + savedLabel(snap).split(' ')[1] + ' ✓';
+      return true;
+    } catch (e) {
+      $('saveStat').textContent = '自動保存できません(ファイル保存を使ってね)';
+      return false;
+    } finally { saving = false; }
+  }
+  setInterval(() => { saveNow(false); }, 5000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(false); });
+  window.addEventListener('pagehide', () => { saveNow(false); });
+
+  async function saveFile() {
+    const snap = snapshot();
+    const blob = new Blob([JSON.stringify(snap)], { type: 'application/json' });
+    const name = 'paperclip_work_' + new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19) + '.json';
+    try {
+      const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+      if (dl) { await dl.save({ filename: name, data: blob }); toast('作業をファイルに保存しました。'); return; }
+    } catch (e) { if (e && e.code === 'declined') return; }
+    try {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      toast('作業をファイルに保存しました。');
+    } catch (e) { toast('保存できませんでした。'); }
+  }
+  $('saveFileBtn').addEventListener('click', saveFile);
+  $('loadFileBtn').addEventListener('click', () => $('loadFile').click());
+  $('loadFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try { const s = JSON.parse(await f.text()); if (applySnapshot(s)) toast('作業を読み込みました。'); } catch (err) { toast('読み込めませんでした。'); }
+  });
+  (async () => {
+    try {
+      const old = await idbGet('auto');
+      if (old && ((old.clips && old.clips.length) || old.dxf) && (old.clips.length || old.cad)) {
+        pendingOld = old;
+        const bar = $('restoreBar');
+        $('restoreMsg').textContent = `前回の作業が残っています(${savedLabel(old)} ・ ${old.clips.length}個)`;
+        bar.style.display = 'flex';
+        $('restoreYes').onclick = () => { bar.style.display = 'none'; if (applySnapshot(old)) toast('前回の作業を復元しました。'); pendingOld = null; lastSig = ''; };
+        $('restoreNo').onclick = () => { bar.style.display = 'none'; pendingOld = null; };
+      }
+    } catch (e) { $('saveStat').textContent = '自動保存は使えない環境です(ファイル保存を使ってね)'; }
+  })();
+
+  // ---- 起動時の自動判定: GPUの種類と、実際のコマ数から、描画の細かさを決める ----
+  (function autoQuality() {
+    let gpu = '';
+    try { const gl = renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); gpu = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : ''; } catch (e) {}
+    const weak = /Intel|UHD|Iris|SwiftShader|llvmpipe|Mesa|Microsoft Basic|Software/i.test(gpu);
+    let n = 0, t0 = 0, fin = false;
+    const tick = (now) => {
+      if (fin) return;
+      if (!t0) t0 = now;
+      const el = (now - t0) / 1000;
+      if (el > 1.0) n++; // 最初の1秒は準備中なので数えない
+      if (el < 3.0) { requestAnimationFrame(tick); return; }
+      fin = true;
+      const fps = n / 2.0;
+      let v = prState.v;
+      if (weak) v = Math.min(v, 0.85);
+      if (fps < 18) v = Math.min(v, 0.5); else if (fps < 30) v = Math.min(v, 0.7);
+      if (v !== prState.v && !state.prTouched) {
+        prState.v = v; $('prSlider').value = v; $('prVal').textContent = v.toFixed(2); renderer.setPixelRatio(basePR()); resize();
+        toast(`この環境に合わせて描画の細かさを ${v.toFixed(2)} にしました(「表示」で変えられます)。`);
+      }
+      $('gpuInfo').textContent = `判定: ${gpu || 'GPU名は取得できません'} / 約${fps.toFixed(0)}fps`;
+    };
+    requestAnimationFrame(tick);
+  })();
+
+  // テスト用
+  window.__pcLoad = (t, n, keep) => { loadDXFText(t, n, keep); };
+  window.__pc = {
+    load: loadDXFText, count: () => all.length, setMode,
+    spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
+    lift: () => { state.frame.lifting = true; }, state, all,
+    stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
+    saveNow, snapshot, applySnapshot,
+  };
+
+  loadDXFText(sampleDXF(), 'サンプル(丸角の枠+円の島)');
+  requestAnimationFrame(frame);
+}
+main();

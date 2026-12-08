@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>下絵トレース DXF作図</title>
+<meta name="claude:search" content="背景に置いた下絵をなぞって、線・円弧・円・楕円でDXF図面を描くブラウザ用の作図ツール。鉛筆の線の自動トレース、トリム・延長・自動トリム・自動つなぎ、閉じた領域の塗りつぶし表示ができる。CADの簡易版、トレース用ドローイングツールとも呼べる。">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font:13px system-ui,"Yu Gothic UI","Hiragino Sans",sans-serif;color:#222;background:#eef0f2}
+#app{display:flex;height:100%}
+#side{width:240px;flex:none;background:#fff;border-right:1px solid #d5d8dc;padding:8px;overflow:auto}
+#side h4{margin:12px 0 5px;font-size:12px;color:#667;border-bottom:1px solid #eee;padding-bottom:2px}
+#side h4:first-child{margin-top:0}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.g .w{grid-column:1/3}
+button{font:inherit;padding:6px 4px;border:1px solid #b9bec5;background:#fafbfc;border-radius:5px;cursor:pointer;color:#222}
+button:hover{background:#eef3ff}
+button.on{background:#2563eb;color:#fff;border-color:#2563eb}
+label.btn{font:inherit;padding:6px 4px;border:1px solid #b9bec5;background:#fafbfc;border-radius:5px;cursor:pointer;color:#222;text-align:center;user-select:none}
+label.btn:hover{background:#eef3ff}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+button:disabled{opacity:.45;cursor:default}
+label.r{display:flex;align-items:center;gap:6px;margin:4px 0}
+label.r span{flex:none;width:96px;color:#445}
+label.r input[type=range]{flex:1;min-width:0}
+label.c{display:flex;align-items:center;gap:6px;margin:4px 0}
+.val{width:26px;text-align:right;color:#667;font-variant-numeric:tabular-nums;flex:none}
+.note{color:#778;font-size:11.5px;line-height:1.5;margin:4px 0}
+#main{flex:1;display:flex;flex-direction:column;min-width:0}
+#cv{flex:1;min-height:0;width:100%;display:block;background:#fff;touch-action:none;outline:none}
+#bar{display:flex;gap:8px;align-items:center;padding:5px 10px;background:#fff;border-top:1px solid #d5d8dc;min-height:38px}
+#msg{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#info{color:#667;flex:none}
+#bar button{padding:4px 12px}
+.hide{display:none!important}
+@media(max-width:700px){#app{flex-direction:column}#side{width:100%;max-height:42%;border-right:0;border-bottom:1px solid #d5d8dc}}
+</style>
+</head>
+<body>
+<div id="app">
+<div id="side">
+  <h4>ファイル</h4>
+  <div class="g">
+    <label class="btn" for="fImg">背景画像を開く</label>
+    <label class="btn" for="fDxf">DXFを開く</label>
+    <button id="bSave" class="w">DXFを保存</button>
+  </div>
+  <input id="fImg" type="file" accept="image/*,.jpg,.jpeg,.png,.webp,.bmp,.gif" class="vh">
+  <input id="fDxf" type="file" accept=".dxf,.DXF" class="vh">
+
+  <h4>背景画像</h4>
+  <label class="c"><input id="bgShow" type="checkbox" checked> 表示</label>
+  <label class="r"><span>濃さ</span><input id="bgAlpha" type="range" min="5" max="100" value="55"></label>
+
+  <h4>作画</h4>
+  <div class="g" id="tools">
+    <button data-tool="select" class="on">選択 (V)</button>
+    <button data-tool="line">連続線 (L)</button>
+    <button data-tool="arc">円弧 (A)</button>
+    <button data-tool="ell">円・楕円 (E)</button>
+    <button data-tool="trim">トリム (T)</button>
+    <button data-tool="extend">延長 (X)</button>
+    <button data-tool="trace" class="w">自動トレース (R)</button>
+  </div>
+  <label class="r"><span>円の分割数</span><input id="nseg" type="range" min="12" max="96" step="2" value="48"><b class="val" id="nsegV">48</b></label>
+
+  <h4>整形</h4>
+  <div class="g">
+    <button id="bAutoTrim">自動トリム</button>
+    <button id="bAutoJoin">自動つなぎ</button>
+    <button id="bOk2" class="hide" style="background:#ef4444;color:#fff;border-color:#ef4444">実行</button>
+    <button id="bNo2" class="hide">やめる</button>
+    <button id="bOpen" class="w">未接続の端点を表示</button>
+  </div>
+  <label class="c"><input id="lensOn" type="checkbox" checked> 重なった丸の内側も消す</label>
+  <label class="r"><span>つなぎ許容(px)</span><input id="tolPx" type="range" min="2" max="40" value="12"><b class="val" id="tolPxV">12</b></label>
+  <label class="r"><span>飛出し上限(px)</span><input id="stubMax" type="range" min="0" max="300" step="5" value="0"><b class="val" id="stubMaxV">∞</b></label>
+
+  <h4>編集</h4>
+  <div class="g">
+    <button id="bDup">複写</button>
+    <button id="bDel">削除</button>
+    <button id="bUndo">元に戻す</button>
+    <button id="bRedo">やり直し</button>
+    <button id="bFit" class="w">全体表示</button>
+  </div>
+  <label class="c"><input id="snap" type="checkbox" checked> スナップ(点・線上)</label>
+  <label class="c"><input id="fillOn" type="checkbox" checked> 閉じた所を塗る</label>
+
+  <div id="traceBox" class="hide">
+    <h4>自動トレース(鉛筆線 → 連続線)</h4>
+    <label class="r"><span>感度</span><input id="tDelta" type="range" min="3" max="50" value="14"><b class="val" id="tDeltaV">14</b></label>
+    <label class="r"><span>まとめる幅</span><input id="tR" type="range" min="0" max="8" value="2"><b class="val" id="tRV">2</b></label>
+    <label class="r"><span>ひげ除去</span><input id="tSpur" type="range" min="0" max="40" value="8"><b class="val" id="tSpurV">8</b></label>
+    <label class="r"><span>なめらかさ</span><input id="tEps" type="range" min="3" max="60" value="30"><b class="val" id="tEpsV">3.0</b></label>
+    <label class="r"><span>最小の長さ</span><input id="tMin" type="range" min="0" max="120" value="20"><b class="val" id="tMinV">20</b></label>
+    <label class="c"><input id="tShape" type="checkbox" checked> 円・楕円・円弧に置き換える</label>
+    <label class="r"><span>当てはめ許容(%)</span><input id="tFit" type="range" min="1" max="10" value="4"><b class="val" id="tFitV">4</b></label>
+    <label class="c"><input id="tOv" type="checkbox" checked> 検出結果を重ねて表示</label>
+    <div class="g"><button id="bTraceAll" class="w">一括で線にする</button></div>
+    <div class="note">マゼンタ=抽出した芯線、橙=濃い部分。線の近くをクリックすると、その線だけを連続線にします(緑が候補)。</div>
+  </div>
+
+  <div class="note" style="margin-top:12px">
+    右ドラッグ / 中ボタン / Space+ドラッグ=パン、ホイール=拡大縮小。<br>
+    連続線: クリックで点、始点クリックで閉じる、ダブルクリック/Enterで終了。<br>
+    選択中の連続線は、頂点をドラッグ。線上をダブルクリックで頂点追加、頂点をダブルクリックで削除。
+  </div>
+</div>
+<div id="main">
+  <canvas id="cv" tabindex="0"></canvas>
+  <div id="bar">
+    <div id="msg">背景画像を開くか、DXFを開いてね。</div>
+    <button id="bOk" class="hide">実行</button>
+    <button id="bNo" class="hide">やめる</button>
+    <div id="info"></div>
+  </div>
+</div>
+</div>
+
+<script>
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id), TAU=Math.PI*2;
+const cv=$('cv'), ctx=cv.getContext('2d');
+let W=1,H=1,dpr=1;
+let items=[],idc=1,sel=new Set(),ver=0;
+const view={cx:0,cy:0,s:1};
+let tool='select';
+const bg={img:null,w:0,h:0,alpha:.55,show:true};
+let snapOn=true,showOpen=false;
+let undoS=[],redoS=[];
+let raw={x:0,y:0},cur={x:0,y:0,kind:''};
+let drag=null,dr=null,pending=null,hover=null,spaceDown=false,panning=null;
+let trace=null,traceTimer=0,openCache=null,openVer=-1,diagCache=null,diagVer=-1;
+let flash='',flashT=0;
+
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const norm=a=>{a%=TAU;return a<0?a+TAU:a};
+const S=p=>({x:(p.x-view.cx)*view.s+W/2,y:H/2-(p.y-view.cy)*view.s});
+const Wd=(x,y)=>({x:(x-W/2)/view.s+view.cx,y:(H/2-y)/view.s+view.cy});
+const clone=o=>JSON.parse(JSON.stringify(o));
+const NSEG=()=>+$('nseg').value;
+
+/* ---------- 幾何 ---------- */
+function nearSeg(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,l2=dx*dx+dy*dy;let t=l2?((p.x-a.x)*dx+(p.y-a.y)*dy)/l2:0;t=Math.max(0,Math.min(1,t));const q={x:a.x+t*dx,y:a.y+t*dy};return{q,t,d:dist(p,q)}}
+function segInt(a,b,c,d){const rx=b.x-a.x,ry=b.y-a.y,sx=d.x-c.x,sy=d.y-c.y;const den=rx*sy-ry*sx;if(Math.abs(den)<=1e-12*(Math.hypot(rx,ry)*Math.hypot(sx,sy)||1))return null;const wx=c.x-a.x,wy=c.y-a.y;const t=(wx*sy-wy*sx)/den,u=(wx*ry-wy*rx)/den;const e=1e-9;if(t<-e||t>1+e||u<-e||u>1+e)return null;return{t:Math.min(1,Math.max(0,t)),u:Math.min(1,Math.max(0,u))}}
+function circ3(p1,p2,p3){const ax=p2.x-p1.x,ay=p2.y-p1.y,bx=p3.x-p1.x,by=p3.y-p1.y;const d=2*(ax*by-ay*bx);if(Math.abs(d)<1e-9*(Math.hypot(ax,ay)*Math.hypot(bx,by)||1))return null;const a2=ax*ax+ay*ay,b2=bx*bx+by*by;const ux=(by*a2-ay*b2)/d,uy=(ax*b2-bx*a2)/d;return{x:p1.x+ux,y:p1.y+uy,r:Math.hypot(ux,uy)}}
+function arcPts(it){const c=circ3(it.p1,it.p2,it.p3);if(!c)return [it.p1,it.p3];
+  const a1=Math.atan2(it.p1.y-c.y,it.p1.x-c.x),a3=Math.atan2(it.p3.y-c.y,it.p3.x-c.x);
+  const cr=(it.p2.x-it.p1.x)*(it.p3.y-it.p2.y)-(it.p2.y-it.p1.y)*(it.p3.x-it.p2.x);
+  const sw=cr>0?norm(a3-a1):-norm(a1-a3);
+  const n=Math.max(2,Math.ceil(Math.abs(sw)/(TAU/(it.n||48))));const out=[];
+  for(let i=0;i<=n;i++){const a=a1+sw*i/n;out.push({x:c.x+c.r*Math.cos(a),y:c.y+c.r*Math.sin(a)})}
+  out[0]={x:it.p1.x,y:it.p1.y};out[n]={x:it.p3.x,y:it.p3.y};return out}
+function geom(it){
+  if(it.type==='poly')return{pts:it.pts,closed:!!it.closed};
+  if(it.type==='ell'){const n=it.n,c=Math.cos(it.rot),s=Math.sin(it.rot),pts=[];for(let i=0;i<n;i++){const t=TAU*i/n,x=it.rx*Math.cos(t),y=it.ry*Math.sin(t);pts.push({x:it.cx+x*c-y*s,y:it.cy+x*s+y*c})}return{pts,closed:true}}
+  return{pts:arcPts(it),closed:false}}
+function eachEdge(g,fn){const p=g.pts,n=p.length;for(let i=0;i<n-1;i++)fn(p[i],p[i+1],i);if(g.closed&&n>2)fn(p[n-1],p[0],n-1)}
+function distItem(it,p){let m=Infinity;eachEdge(geom(it),(a,b)=>{const d=nearSeg(p,a,b).d;if(d<m)m=d});return m}
+function pickItem(p,tol){let best=null,bd=tol;for(let i=items.length-1;i>=0;i--){const d=distItem(items[i],p);if(d<bd){bd=d;best=items[i]}}return best}
+function bboxOf(list){let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;for(const it of list)for(const p of geom(it).pts){if(p.x<x0)x0=p.x;if(p.x>x1)x1=p.x;if(p.y<y0)y0=p.y;if(p.y>y1)y1=p.y}return x0>x1?null:{x0,y0,x1,y1}}
+function worldDiag(){if(diagVer===ver&&diagCache)return diagCache;const b=bboxOf(items);diagCache=b?Math.max(1,Math.hypot(b.x1-b.x0,b.y1-b.y0)):1;diagVer=ver;return diagCache}
+const pathLen=pts=>{let l=0;for(let i=1;i<pts.length;i++)l+=dist(pts[i-1],pts[i]);return l};
+
+/* ---------- 図形・履歴 ---------- */
+const mkPoly=(pts,closed)=>({type:'poly',pts:pts.map(p=>({x:p.x,y:p.y})),closed:!!closed});
+function addItem(o){o.id=idc++;items.push(o);return o}
+function pushUndo(){undoS.push(JSON.stringify({items,idc}));if(undoS.length>60)undoS.shift();redoS=[]}
+function restore(s){const o=JSON.parse(s);items=o.items;idc=o.idc;sel=new Set([...sel].filter(id=>items.some(i=>i.id===id)));changed()}
+function undo(){if(!undoS.length)return;redoS.push(JSON.stringify({items,idc}));restore(undoS.pop())}
+function redo(){if(!redoS.length)return;undoS.push(JSON.stringify({items,idc}));restore(redoS.pop())}
+function changed(){ver++;pending=null;hover=null;setBar();updateInfo();render()}
+function msg(t,ms){flash=t;clearTimeout(flashT);flashT=setTimeout(()=>{flash='';updateMsg()},ms||4500);updateMsg()}
+function hint(){
+  if(pending)return pending.text;
+  switch(tool){
+    case'select':return'クリックで選択、ドラッグで範囲選択(右→左は交差)、Shiftで追加。Deleteで削除。';
+    case'line':return dr&&dr.pts&&dr.pts.length?'次の点をクリック。始点で閉じる / ダブルクリック・Enterで終了 / Escで取消':'始点をクリック';
+    case'arc':return dr&&dr.pts&&dr.pts.length?`円弧: ${dr.pts.length+1}/3 点目(始点→通過点→終点)`:'円弧: 始点をクリック(3点)';
+    case'ell':return'ドラッグで枠を描くと楕円(Shiftで正円)';
+    case'trim':return'切り取りたい部分にカーソルを合わせて(赤)、クリック';
+    case'extend':return'延ばしたい線の端をクリック(次にぶつかる線まで延びます)';
+    case'trace':return bg.img?'線の近くをクリック(緑=この線をたどります)':'先に背景画像を開いてね';
+  }return''}
+function updateMsg(){$('msg').textContent=pending?pending.text:(flash||hint())}
+function updateInfo(){const o=openEnds().length;$('info').textContent=`図形 ${items.length}${showOpen?` / 未接続 ${o}`:''}`}
+function setBar(){const p=!!pending;$('bOk2').classList.toggle('hide',!p);$('bNo2').classList.toggle('hide',!p);$('bOk').classList.toggle('hide',!p);$('bNo').classList.toggle('hide',!p);updateMsg()}
+
+/* ---------- スナップ ---------- */
+function snapPoint(p,skipId,first){
+  const ap=10/view.s;let best=null,bd=ap;
+  if(first){const d=dist(first,p);if(d<ap){return{x:first.x,y:first.y,kind:'始点'}}}
+  if(!snapOn)return{x:p.x,y:p.y,kind:''};
+  for(const it of items){if(it.id===skipId)continue;for(const q of geom(it).pts){const d=dist(q,p);if(d<bd){bd=d;best={x:q.x,y:q.y,kind:'点'}}}}
+  if(!best){bd=ap*.8;for(const it of items){if(it.id===skipId)continue;eachEdge(geom(it),(a,b)=>{const r=nearSeg(p,a,b);if(r.d<bd){bd=r.d;best={x:r.q.x,y:r.q.y,kind:'線上'}}})}}
+  return best||{x:p.x,y:p.y,kind:''}}
+
+/* ---------- ハンドル ---------- */
+const selItems=()=>items.filter(i=>sel.has(i.id));
+function handles(){
+  const L=selItems();if(!L.length||tool!=='select')return[];
+  const hs=[];
+  if(L.length===1){const it=L[0];
+    if(it.type==='poly')it.pts.forEach((p,i)=>hs.push({k:'v',i,x:p.x,y:p.y}));
+    else if(it.type==='arc')['p1','p2','p3'].forEach((k,i)=>hs.push({k:'a',i,x:it[k].x,y:it[k].y}));
+    else{const c=Math.cos(it.rot),s=Math.sin(it.rot);
+      for(const [sx,sy] of [[1,1],[-1,1],[-1,-1],[1,-1]]){const lx=sx*it.rx,ly=sy*it.ry;hs.push({k:'ec',sx,sy,x:it.cx+lx*c-ly*s,y:it.cy+lx*s+ly*c})}
+      const ly=it.ry+26/view.s;hs.push({k:'er',x:it.cx-ly*s,y:it.cy+ly*c})}
+    return hs}
+  const b=bboxOf(L);if(!b)return[];
+  [[b.x0,b.y0],[b.x1,b.y0],[b.x1,b.y1],[b.x0,b.y1]].forEach(([x,y],i)=>hs.push({k:'bc',i,x,y}));
+  hs.push({k:'br',x:(b.x0+b.x1)/2,y:b.y1+26/view.s});
+  return hs}
+function hitHandle(p){const hs=handles();const sp=S(p);let best=null,bd=9;for(const h of hs){const q=S(h);const d=Math.hypot(q.x-sp.x,q.y-sp.y);if(d<bd){bd=d;best=h}}return best}
+
+function xfItem(src,fp,k,da){const o=clone(src);
+  if(o.type==='poly')o.pts=o.pts.map(fp);
+  else if(o.type==='arc'){o.p1=fp(o.p1);o.p2=fp(o.p2);o.p3=fp(o.p3)}
+  else{const c=fp({x:o.cx,y:o.cy});o.cx=c.x;o.cy=c.y;o.rx*=k;o.ry*=k;o.rot+=da}
+  return o}
+function replaceItem(o){const i=items.findIndex(x=>x.id===o.id);if(i>=0)items[i]=o}
+
+function startDrag(ev){
+  const h=hitHandle(raw);
+  const orig=new Map(selItems().map(i=>[i.id,clone(i)]));
+  if(h){drag={t:h.k,h,start:{...raw},orig,moved:false};return}
+  const it=pickItem(raw,8/view.s);
+  if(it){
+    if(ev.shiftKey){if(sel.has(it.id))sel.delete(it.id);else sel.add(it.id)}
+    else if(!sel.has(it.id)){sel.clear();sel.add(it.id)}
+    drag={t:'move',start:{...raw},orig:new Map(selItems().map(i=>[i.id,clone(i)])),moved:false};
+  }else{
+    if(!ev.shiftKey)sel.clear();
+    drag={t:'box',x0:ev.sx,y0:ev.sy,x1:ev.sx,y1:ev.sy,moved:false};
+  }
+}
+function doDrag(){
+  const d=drag;if(!d)return;
+  if(d.t==='box'){d.x1=cur.sx;d.y1=cur.sy;d.moved=true;return}
+  const dx=raw.x-d.start.x,dy=raw.y-d.start.y;
+  if(!d.moved){if(Math.hypot(dx,dy)*view.s<3)return;pushUndo();d.moved=true}
+  const L=[...d.orig.values()];
+  if(d.t==='move'){for(const s of L)replaceItem(xfItem(s,p=>({x:p.x+dx,y:p.y+dy}),1,0))}
+  else if(d.t==='v'||d.t==='a'){const s=L[0];const o=clone(s);const q=snapPoint(raw,s.id);
+    if(d.t==='v')o.pts[d.h.i]={x:q.x,y:q.y};else o[['p1','p2','p3'][d.h.i]]={x:q.x,y:q.y};replaceItem(o)}
+  else if(d.t==='ec'){const s=L[0],o=clone(s),c=Math.cos(s.rot),sn=Math.sin(s.rot);const sx=d.h.sx,sy=d.h.sy;
+    const opp={x:s.cx-sx*s.rx*c+sy*s.ry*sn,y:s.cy-sx*s.rx*sn-sy*s.ry*c};
+    const v={x:raw.x-opp.x,y:raw.y-opp.y};let lx=v.x*c+v.y*sn,ly=-v.x*sn+v.y*c;
+    if(d.shiftKey){const k=Math.max(Math.abs(lx)/(2*s.rx),Math.abs(ly)/(2*s.ry));lx=Math.sign(lx||1)*2*s.rx*k;ly=Math.sign(ly||1)*2*s.ry*k}
+    o.rx=Math.max(Math.abs(lx)/2,1e-6);o.ry=Math.max(Math.abs(ly)/2,1e-6);
+    o.cx=opp.x+(lx/2)*c-(ly/2)*sn;o.cy=opp.y+(lx/2)*sn+(ly/2)*c;replaceItem(o)}
+  else if(d.t==='er'){const s=L[0],o=clone(s);o.rot=Math.atan2(raw.y-s.cy,raw.x-s.cx)-Math.PI/2;replaceItem(o)}
+  else if(d.t==='bc'||d.t==='br'){const b=bboxOf(L);const cc={x:(b.x0+b.x1)/2,y:(b.y0+b.y1)/2};
+    if(d.t==='bc'){const hp=d.h;const opp={x:hp.x===b.x0?b.x1:b.x0,y:hp.y===b.y0?b.y1:b.y0};
+      const vx=hp.x-opp.x,vy=hp.y-opp.y;let k=((raw.x-opp.x)*vx+(raw.y-opp.y)*vy)/(vx*vx+vy*vy||1);k=Math.min(50,Math.max(.02,k));
+      for(const s of L)replaceItem(xfItem(s,p=>({x:opp.x+(p.x-opp.x)*k,y:opp.y+(p.y-opp.y)*k}),k,0))}
+    else{const da=Math.atan2(raw.y-cc.y,raw.x-cc.x)-Math.atan2(d.start.y-cc.y,d.start.x-cc.x);const c=Math.cos(da),sn=Math.sin(da);
+      for(const s of L)replaceItem(xfItem(s,p=>({x:cc.x+(p.x-cc.x)*c-(p.y-cc.y)*sn,y:cc.y+(p.x-cc.x)*sn+(p.y-cc.y)*c}),1,da))}}
+  ver++;openCache=null
+}
+function segHitsRect(a,b,r){const inside=p=>p.x>=r.x0&&p.x<=r.x1&&p.y>=r.y0&&p.y<=r.y1;if(inside(a)||inside(b))return true;
+  const c=[{x:r.x0,y:r.y0},{x:r.x1,y:r.y0},{x:r.x1,y:r.y1},{x:r.x0,y:r.y1}];for(let i=0;i<4;i++)if(segInt(a,b,c[i],c[(i+1)%4]))return true;return false}
+function finishBox(d){
+  const p0=Wd(d.x0,d.y0),p1=Wd(d.x1,d.y1);const r={x0:Math.min(p0.x,p1.x),x1:Math.max(p0.x,p1.x),y0:Math.min(p0.y,p1.y),y1:Math.max(p0.y,p1.y)};
+  const crossing=d.x1<d.x0;
+  for(const it of items){const b=bboxOf([it]);if(!b)continue;
+    if(!crossing){if(b.x0>=r.x0&&b.x1<=r.x1&&b.y0>=r.y0&&b.y1<=r.y1)sel.add(it.id)}
+    else{let hit=false;eachEdge(geom(it),(a,bb)=>{if(!hit&&segHitsRect(a,bb,r))hit=true});if(hit)sel.add(it.id)}}
+}
+
+/* ---------- トリム ---------- */
+function trimPlan(it,p){
+  const g=geom(it),pts=g.pts,n=pts.length;if(n<2)return null;
+  const nseg=g.closed?n:n-1;const cum=[0];for(let i=0;i<nseg;i++)cum.push(cum[i]+dist(pts[i],pts[(i+1)%n]));const L=cum[nseg];
+  let sc=0,bd=Infinity;for(let i=0;i<nseg;i++){const r=nearSeg(p,pts[i],pts[(i+1)%n]);if(r.d<bd){bd=r.d;sc=cum[i]+r.t*(cum[i+1]-cum[i])}}
+  let ss=[];
+  for(let i=0;i<nseg;i++){const a=pts[i],b=pts[(i+1)%n];const li=cum[i+1]-cum[i];
+    const x0=Math.min(a.x,b.x),x1=Math.max(a.x,b.x),y0=Math.min(a.y,b.y),y1=Math.max(a.y,b.y);
+    for(const o of items){const og=geom(o);const m=og.pts.length;const os=og.closed?m:m-1;
+      for(let j=0;j<os;j++){
+        if(o===it){if(j<=i||j===i+1)continue;if(g.closed&&i===0&&j===nseg-1)continue}
+        const c=og.pts[j],d=og.pts[(j+1)%m];
+        if(Math.max(c.x,d.x)<x0-1e-9||Math.min(c.x,d.x)>x1+1e-9||Math.max(c.y,d.y)<y0-1e-9||Math.min(c.y,d.y)>y1+1e-9)continue;
+        const r=segInt(a,b,c,d);if(r){ss.push(cum[i]+r.t*li);if(o===it)ss.push(cum[j]+r.u*(cum[j+1]-cum[j]))}}}}
+  if(g.closed)ss=ss.map(s=>s>=L-1e-9?s-L:s);
+  ss.sort((a,b)=>a-b);const u=[];for(const s of ss)if(!u.length||s-u[u.length-1]>1e-7)u.push(s);ss=u;
+  if(!ss.length)return null;
+  let lo,hi;
+  if(!g.closed){const b=ss.filter(s=>s<sc-1e-9),a=ss.filter(s=>s>sc+1e-9);lo=b.length?b[b.length-1]:0;hi=a.length?a[0]:L;if(!b.length&&!a.length)return null}
+  else{if(ss.length<2)return null;const b=ss.filter(s=>s<=sc),a=ss.filter(s=>s>sc);lo=b.length?b[b.length-1]:ss[ss.length-1]-L;hi=a.length?a[0]:ss[0]+L}
+  return{pts,n,nseg,cum,L,closed:g.closed,lo,hi}}
+function pointAt(P,s){if(P.closed)s=((s%P.L)+P.L)%P.L;else s=Math.min(P.L,Math.max(0,s));
+  let i=0;while(i<P.nseg-1&&P.cum[i+1]<s)i++;const l=P.cum[i+1]-P.cum[i];const t=l>0?(s-P.cum[i])/l:0;const a=P.pts[i],b=P.pts[(i+1)%P.n];return{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t}}
+function subPath(P,s0,s1){const out=[pointAt(P,s0)];const M=P.closed?2:1;
+  for(let m=0;m<M;m++)for(let i=0;i<P.n;i++){if(!P.closed&&i>=P.n)continue;const v=P.cum[i]+m*P.L;if(v>s0+1e-9&&v<s1-1e-9)out.push(P.pts[i])}
+  out.push(pointAt(P,s1));return out}
+function trimPieces(P){const out=[];
+  if(!P.closed){if(P.lo>1e-9)out.push(subPath(P,0,P.lo));if(P.hi<P.L-1e-9)out.push(subPath(P,P.hi,P.L))}
+  else out.push(subPath(P,P.hi,P.lo+P.L));
+  return out.filter(p=>p.length>=2&&pathLen(p)>1e-9)}
+function applyTrim(it,P){pushUndo();const idx=items.indexOf(it);items.splice(idx,1);sel.delete(it.id);
+  const pcs=trimPieces(P);const cutPts=[];for(const pc of pcs){addItem(mkPoly(pc,false))}
+  for(const pc of pcs){for(const q of [pc[0],pc[pc.length-1]])cutPts.push(q)}
+  const keep=new Set(items.slice(-pcs.length).map(i=>i.id));
+  splitItemsAt(cutPts,keep);changed()}
+// 切り口の点で、相手の図形も分ける(端点どうしがぴったり重なるように)
+function splitItemsAt(pts,skip){
+  const tolN=Math.max(1e-9,worldDiag()*1e-7);let nsplit=0;
+  for(const o of items.slice()){if(skip&&skip.has(o.id))continue;
+    const g=geom(o),n=g.pts.length;if(n<2)continue;
+    const nseg=g.closed?n:n-1;const cum=[0];for(let i=0;i<nseg;i++)cum.push(cum[i]+dist(g.pts[i],g.pts[(i+1)%n]));const L=cum[nseg];
+    const ss=[];
+    for(const q of pts){let bd=Infinity,bs=0;for(let i=0;i<nseg;i++){const r=nearSeg(q,g.pts[i],g.pts[(i+1)%n]);if(r.d<bd){bd=r.d;bs=cum[i]+r.t*(cum[i+1]-cum[i])}}
+      if(bd>tolN*10)continue;if(!g.closed&&(bs<=tolN||bs>=L-tolN))continue;ss.push(g.closed&&bs>=L-1e-12?0:bs)}
+    ss.sort((a,b)=>a-b);const u=[];for(const v of ss)if(!u.length||v-u[u.length-1]>tolN*2)u.push(v);
+    if(!u.length)continue;
+    const P={pts:g.pts,n,nseg,cum,L,closed:g.closed};const out=[];
+    if(g.closed){for(let k=0;k<u.length;k++){const a=u[k],b=k+1<u.length?u[k+1]:u[0]+L;out.push(subPath(P,a,b))}}
+    else{const sp=[0,...u,L];for(let k=0;k+1<sp.length;k++)out.push(subPath(P,sp[k],sp[k+1]))}
+    const pieces=out.filter(p=>p.length>=2&&pathLen(p)>1e-9);if(!pieces.length)continue;
+    const idx=items.indexOf(o);items.splice(idx,1);sel.delete(o.id);for(const pc of pieces)addItem(mkPoly(pc,false));nsplit++}
+  return nsplit}
+
+/* ---------- 延長(次の線まで) ---------- */
+function findEnd(p,tolW){let best=null,bd=tolW;
+  for(const it of items){if(it.type==='ell')continue;const g=geom(it);const n=g.pts.length;if(g.closed||n<2)continue;
+    for(const idx of [0,n-1]){const q=g.pts[idx];const d=dist(q,p);if(d<bd){bd=d;best={it,idx,q,prev:g.pts[idx===0?1:n-2],n}}}}
+  return best}
+function extendTarget(e){
+  const dx=e.q.x-e.prev.x,dy=e.q.y-e.prev.y,l=Math.hypot(dx,dy);if(l<1e-12)return null;const d={x:dx/l,y:dy/l};let bt=Infinity;
+  const adjK=e.idx===0?0:e.n-2;
+  for(const it of items){const g=geom(it);
+    eachEdge(g,(a,b,k)=>{if(it===e.it&&k===adjK)return;
+      const sx=b.x-a.x,sy=b.y-a.y;const den=d.x*sy-d.y*sx;if(Math.abs(den)<1e-12*Math.hypot(sx,sy))return;
+      const wx=a.x-e.q.x,wy=a.y-e.q.y;const t=(wx*sy-wy*sx)/den,u=(wx*d.y-wy*d.x)/den;
+      if(u<-1e-9||u>1+1e-9||t<=1e-6)return;if(t<bt)bt=t})}
+  return bt<Infinity?{x:e.q.x+d.x*bt,y:e.q.y+d.y*bt}:null}
+function explodeArc(it){if(it.type==='arc'){const pts=arcPts(it).map(p=>({x:p.x,y:p.y}));for(const k of ['p1','p2','p3','n'])delete it[k];it.type='poly';it.pts=pts;it.closed=false}}
+function applyExtend(e,t){pushUndo();explodeArc(e.it);e.it.pts[e.idx]={x:t.x,y:t.y};changed()}
+
+/* ---------- 未接続の端点 ---------- */
+function openEnds(){
+  if(openCache&&openVer===ver)return openCache;
+  const tolN=worldDiag()*1e-6;const out=[];
+  for(const it of items){if(it.type==='ell')continue;const g=geom(it);const n=g.pts.length;if(g.closed||n<2)continue;
+    for(const idx of [0,n-1]){const p=g.pts[idx];const adj=idx===0?0:n-2;let conn=false;
+      for(const o of items){if(conn)break;eachEdge(geom(o),(a,b,k)=>{if(conn)return;if(o===it&&k===adj)return;if(nearSeg(p,a,b).d<=tolN)conn=true})}
+      if(!conn)out.push({x:p.x,y:p.y})}}
+  openCache=out;openVer=ver;return out}
+
+/* ---------- 自動つなぎ ---------- */
+function autoJoin(){
+  const tol=(+$('tolPx').value)/view.s;const tolN=worldDiag()*1e-6;
+  const allSegs=[];items.forEach(it=>eachEdge(geom(it),(a,b,k)=>allSegs.push({it,a,b,k})));
+  function ends(){const out=[];for(const it of items){if(it.type==='ell')continue;const g=geom(it);const n=g.pts.length;if(g.closed||n<2)continue;
+    out.push({it,idx:0,n},{it,idx:n-1,n})}return out}
+  function pt(e){return geom(e.it).pts[e.idx]}
+  function isFree(e){const p=pt(e);const adj=e.idx===0?0:e.n-2;for(const s of allSegs){if(s.it===e.it&&s.k===adj)continue;if(nearSeg(p,s.a,s.b).d<=tolN)return false}return true}
+  pushUndo();let moved=0;
+  // 1) 自由端どうしを中点でくっつける
+  let E=ends().filter(isFree);
+  const pairs=[];for(let i=0;i<E.length;i++)for(let j=i+1;j<E.length;j++){if(E[i].it===E[j].it&&E[i].n===2)continue;const d=dist(pt(E[i]),pt(E[j]));if(d<=tol)pairs.push([d,i,j])}
+  pairs.sort((a,b)=>a[0]-b[0]);const done=new Set();
+  for(const [d,i,j] of pairs){if(done.has(i)||done.has(j))continue;done.add(i);done.add(j);
+    const a=pt(E[i]),b=pt(E[j]);const m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+    for(const e of [E[i],E[j]]){explodeArc(e.it);e.it.pts[e.idx]={x:m.x,y:m.y}}moved+=2}
+  // 2) 残りは、延長して届くか、いちばん近い線上へ
+  allSegs.length=0;items.forEach(it=>eachEdge(geom(it),(a,b,k)=>allSegs.push({it,a,b,k})));
+  E=ends().filter(isFree);
+  for(const e of E){const g=geom(e.it);const p=g.pts[e.idx];if(!isFree({...e}))continue;
+    const adj=e.idx===0?0:e.n-2;let tgt=null;
+    const prev=g.pts[e.idx===0?1:e.n-2];const l=dist(p,prev);
+    if(l>1e-12){const d={x:(p.x-prev.x)/l,y:(p.y-prev.y)/l};let bt=tol;
+      for(const s of allSegs){if(s.it===e.it&&s.k===adj)continue;const sx=s.b.x-s.a.x,sy=s.b.y-s.a.y;const den=d.x*sy-d.y*sx;if(Math.abs(den)<1e-12*Math.hypot(sx,sy))continue;
+        const wx=s.a.x-p.x,wy=s.a.y-p.y;const t=(wx*sy-wy*sx)/den,u=(wx*d.y-wy*d.x)/den;if(u<-1e-9||u>1+1e-9||t<=1e-9||t>bt)continue;bt=t;tgt={x:p.x+d.x*t,y:p.y+d.y*t}}}
+    if(!tgt){let bd=tol;for(const s of allSegs){if(s.it===e.it&&s.k===adj)continue;const r=nearSeg(p,s.a,s.b);if(r.d<bd){bd=r.d;tgt=r.q}}}
+    if(tgt){explodeArc(e.it);e.it.pts[e.idx]={x:tgt.x,y:tgt.y};moved++;
+      allSegs.length=0;items.forEach(it=>eachEdge(geom(it),(a,b,k)=>allSegs.push({it,a,b,k})))}}
+  // 閉じた形に直す
+  for(const it of items){if(it.type==='poly'&&!it.closed&&it.pts.length>=4&&dist(it.pts[0],it.pts[it.pts.length-1])<=tolN){it.pts.pop();it.closed=true}}
+  if(!moved){undoS.pop();msg('つなぐ端点はありませんでした(許容を大きくすると届くかも)。');return}
+  changed();msg(`${moved}か所の端点をつなぎました。`)}
+
+/* ---------- 自動トリム ---------- */
+function planAutoTrim(maxLen){const lensOn=$('lensOn').checked;
+  const segs=[];
+  items.forEach(it=>{const g=geom(it);let cnt=0;eachEdge(g,()=>cnt++);let k=0;eachEdge(g,(a,b)=>segs.push({a,b,it,k:k++,cnt,closed:g.closed}))});
+  if(!segs.length)return null;
+  const diag=worldDiag();let tl=0;for(const s of segs)tl+=dist(s.a,s.b);
+  const cs=Math.max(tl/segs.length*3,diag/400,1e-9);
+  const grid=new Map(),longs=[];
+  const gk=(i,j)=>i+','+j;
+  segs.forEach((s,idx)=>{const x0=Math.floor(Math.min(s.a.x,s.b.x)/cs),x1=Math.floor(Math.max(s.a.x,s.b.x)/cs),y0=Math.floor(Math.min(s.a.y,s.b.y)/cs),y1=Math.floor(Math.max(s.a.y,s.b.y)/cs);
+    if((x1-x0+1)*(y1-y0+1)>400){longs.push(idx);return}
+    for(let i=x0;i<=x1;i++)for(let j=y0;j<=y1;j++){const k=gk(i,j);let l=grid.get(k);if(!l){l=[];grid.set(k,l)}l.push(idx)}});
+  const cuts=segs.map(()=>[]);const involved=new Set();const seen=new Set();const N=segs.length;const crossPair=new Set();
+  const test=(i,j)=>{if(i===j)return;if(i>j){const t=i;i=j;j=t}const key=i*N+j;if(seen.has(key))return;seen.add(key);
+    const s1=segs[i],s2=segs[j];
+    if(s1.it===s2.it){const dk=Math.abs(s1.k-s2.k);if(dk===1)return;if(s1.closed&&dk===s1.cnt-1)return}
+    if(Math.max(s1.a.x,s1.b.x)<Math.min(s2.a.x,s2.b.x)-1e-9||Math.max(s2.a.x,s2.b.x)<Math.min(s1.a.x,s1.b.x)-1e-9||Math.max(s1.a.y,s1.b.y)<Math.min(s2.a.y,s2.b.y)-1e-9||Math.max(s2.a.y,s2.b.y)<Math.min(s1.a.y,s1.b.y)-1e-9)return;
+    const r=segInt(s1.a,s1.b,s2.a,s2.b);if(r){cuts[i].push(r.t);cuts[j].push(r.u);involved.add(s1.it.id);involved.add(s2.it.id);if(s1.it!==s2.it){crossPair.add(s1.it.id+'|'+s2.it.id);crossPair.add(s2.it.id+'|'+s1.it.id)}}};
+  for(const l of grid.values())for(let a=0;a<l.length;a++)for(let b=a+1;b<l.length;b++)test(l[a],l[b]);
+  for(const i of longs)for(let j=0;j<N;j++)test(i,j);
+  if(!involved.size)return{involved,polys:[],stubs:[],lens:[],junctions:0,empty:true};
+  const tolN=Math.max(1e-9,diag*1e-7);
+  const nodes=[],nh=new Map();
+  const nodeOf=p=>{const ci=Math.round(p.x/tolN),cj=Math.round(p.y/tolN);for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){const l=nh.get((ci+di)+','+(cj+dj));if(l)for(const n of l)if(dist(nodes[n],p)<=tolN)return n}const id=nodes.length;nodes.push({x:p.x,y:p.y});const k=ci+','+cj;let l=nh.get(k);if(!l){l=[];nh.set(k,l)}l.push(id);return id};
+  const edges=[],eSeen=new Set();
+  segs.forEach((s,idx)=>{if(!involved.has(s.it.id))return;
+    const ts=[0,...cuts[idx].slice().sort((a,b)=>a-b),1];const ids=ts.map(t=>nodeOf({x:s.a.x+(s.b.x-s.a.x)*t,y:s.a.y+(s.b.y-s.a.y)*t}));
+    for(let i=0;i+1<ids.length;i++){const u=ids[i],v=ids[i+1];if(u===v)continue;const k=u<v?u+'-'+v:v+'-'+u;if(eSeen.has(k))continue;eSeen.add(k);edges.push({u,v,len:dist(nodes[u],nodes[v]),it:s.it,closed:s.closed})}});
+  const adj=nodes.map(()=>[]);edges.forEach((e,i)=>{adj[e.u].push(i);adj[e.v].push(i)});
+  const alive=edges.map(()=>true);
+  const degOf=n=>{let c=0;for(const e of adj[n])if(alive[e])c++;return c};
+  const stubs=[];const lens=[];
+  if(lensOn){ // 重なった丸などの、内側にある辺を消す
+    const cl=items.filter(it=>involved.has(it.id)&&geom(it).closed).map(it=>({it,pts:geom(it).pts}));
+    const inside=(p,pts)=>{let c=false;for(let i=0,j=pts.length-1;i<pts.length;j=i++){const a=pts[i],b=pts[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)c=!c}return c};
+    edges.forEach((e,i)=>{if(!e.closed)return;const m={x:(nodes[e.u].x+nodes[e.v].x)/2,y:(nodes[e.u].y+nodes[e.v].y)/2};
+      for(const o of cl){if(o.it===e.it||!crossPair.has(e.it.id+'|'+o.it.id))continue;if(inside(m,o.pts)){alive[i]=false;lens.push([nodes[e.u],nodes[e.v]]);break}}})}
+  let again=true;
+  while(again){again=false;
+    for(let n=0;n<nodes.length;n++){if(degOf(n)!==1)continue;
+      const path=[];let cur=n,prevE=-1,len=0,ok=false;
+      while(path.length<=edges.length){const e=adj[cur].find(x=>alive[x]&&x!==prevE);if(e===undefined)break;path.push(e);len+=edges[e].len;
+        const nx=edges[e].u===cur?edges[e].v:edges[e].u;const d=degOf(nx);if(d>=3){ok=true;break}if(d<=1)break;prevE=e;cur=nx}
+      if(ok&&len<=maxLen){stubs.push(path.map(e=>[nodes[edges[e].u],nodes[edges[e].v]]));for(const e of path)alive[e]=false;again=true}}}
+  // 残った辺を、分岐点から分岐点までの連続線にまとめる
+  const used=new Set();const polys=[];let junctions=0;
+  for(let n=0;n<nodes.length;n++){const d=degOf(n);if(d>=3)junctions++;if(d===2||d===0)continue;
+    for(const e0 of adj[n]){if(!alive[e0]||used.has(e0))continue;
+      const pts=[nodes[n]];let cur=n,e=e0;
+      while(true){used.add(e);const nx=edges[e].u===cur?edges[e].v:edges[e].u;pts.push(nodes[nx]);if(degOf(nx)!==2)break;
+        const ne=adj[nx].find(x=>alive[x]&&!used.has(x));if(ne===undefined)break;cur=nx;e=ne}
+      polys.push({pts,closed:false})}}
+  for(let n=0;n<nodes.length;n++){if(degOf(n)!==2)continue;const e0=adj[n].find(x=>alive[x]&&!used.has(x));if(e0===undefined)continue;
+    const pts=[nodes[n]];let cur=n,e=e0;
+    while(true){used.add(e);const nx=edges[e].u===cur?edges[e].v:edges[e].u;if(nx===n)break;pts.push(nodes[nx]);const ne=adj[nx].find(x=>alive[x]&&!used.has(x));if(ne===undefined)break;cur=nx;e=ne}
+    polys.push({pts,closed:true})}
+  return{involved,polys,stubs,lens,junctions}}
+function startAutoTrim(){
+  const mp=+$('stubMax').value;const maxLen=mp>0?mp/view.s:Infinity;
+  const plan=planAutoTrim(maxLen);
+  if(!plan||plan.empty){msg('交わっている線がないので、整形する対象がありません。');return}
+  const jt=plan.junctions?`、交点${plan.junctions}か所で線を分けます`:'';
+  const parts=[];if(plan.lens.length)parts.push('重なりの内側');if(plan.stubs.length)parts.push(`飛び出し ${plan.stubs.length}本`);
+  plan.text=parts.length?`${parts.join(' と ')}を消します${jt}(赤=消える部分)。`:`飛び出しはありません。つなぎ直して整理します${jt}。`;
+  plan.type='autotrim';pending=plan;setBar();render()}
+function applyAutoTrim(plan){
+  pushUndo();items=items.filter(it=>!plan.involved.has(it.id));sel.clear();
+  for(const p of plan.polys)addItem(mkPoly(p.pts,p.closed));
+  changed();msg('整形しました。元に戻すで戻せます。')}
+
+/* ---------- 自動トレース ---------- */
+function dilate(src,w,h,r){if(r<=0)return src.slice();const tmp=new Uint8Array(w*h),out=new Uint8Array(w*h);const ps=new Int32Array(Math.max(w,h)+1);
+  for(let y=0;y<h;y++){ps[0]=0;for(let x=0;x<w;x++)ps[x+1]=ps[x]+src[y*w+x];for(let x=0;x<w;x++){const a=Math.max(0,x-r),b=Math.min(w,x+r+1);tmp[y*w+x]=ps[b]-ps[a]>0?1:0}}
+  for(let x=0;x<w;x++){ps[0]=0;for(let y=0;y<h;y++)ps[y+1]=ps[y]+tmp[y*w+x];for(let y=0;y<h;y++){const a=Math.max(0,y-r),b=Math.min(h,y+r+1);out[y*w+x]=ps[b]-ps[a]>0?1:0}}
+  return out}
+function thin(b,w,h){
+  for(let x=0;x<w;x++){b[x]=0;b[(h-1)*w+x]=0}for(let y=0;y<h;y++){b[y*w]=0;b[y*w+w-1]=0}
+  const del=[];let changedF=true;
+  while(changedF){changedF=false;
+    for(let pass=0;pass<2;pass++){del.length=0;
+      for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(!b[i])continue;
+        const p2=b[i-w],p3=b[i-w+1],p4=b[i+1],p5=b[i+w+1],p6=b[i+w],p7=b[i+w-1],p8=b[i-1],p9=b[i-w-1];
+        const B=p2+p3+p4+p5+p6+p7+p8+p9;if(B<2||B>6)continue;
+        const A=(p2===0&&p3===1?1:0)+(p3===0&&p4===1?1:0)+(p4===0&&p5===1?1:0)+(p5===0&&p6===1?1:0)+(p6===0&&p7===1?1:0)+(p7===0&&p8===1?1:0)+(p8===0&&p9===1?1:0)+(p9===0&&p2===1?1:0);
+        if(A!==1)continue;
+        if(pass===0){if(p2*p4*p6!==0||p4*p6*p8!==0)continue}else{if(p2*p4*p8!==0||p2*p6*p8!==0)continue}
+        del.push(i)}
+      for(const i of del)b[i]=0;if(del.length)changedF=true}}
+}
+function skelChains(sk,w,h,spur){
+  const offs=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
+  const nb=i=>{const x=i%w,y=(i/w)|0,o=[];for(const[dx,dy]of offs){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=w||ny>=h)continue;const j=ny*w+nx;if(!sk[j])continue;if(dx&&dy&&(sk[y*w+nx]||sk[ny*w+x]))continue;o.push(j)}return o};
+  const pix=[];for(let i=0;i<w*h;i++)if(sk[i])pix.push(i);
+  const nbs=new Map();for(const i of pix)nbs.set(i,nb(i));
+  const isNode=new Map();for(const i of pix){const d=nbs.get(i).length;isNode.set(i,d!==2&&d>0)}
+  // 隣り合う分岐ピクセルを1つのかたまりにする
+  const cl=new Map();const cls=[];
+  for(const i of pix){if(!isNode.get(i)||cl.has(i))continue;const id=cls.length;const st=[i],mem=[];cl.set(i,id);
+    while(st.length){const c=st.pop();mem.push(c);for(const j of nbs.get(c))if(isNode.get(j)&&!cl.has(j)){cl.set(j,id);st.push(j)}}
+    let sx=0,sy=0;for(const m of mem){sx+=m%w;sy+=(m/w)|0}cls.push({x:sx/mem.length+.5,y:sy/mem.length+.5})}
+  const vis=new Set(),chains=[];
+  const P=i=>({x:(i%w)+.5,y:((i/w)|0)+.5});
+  for(const s of pix){if(!isNode.get(s))continue;
+    for(const n0 of nbs.get(s)){
+      if(isNode.get(n0)){continue}
+      if(vis.has(n0))continue;
+      const idxs=[s],pts=[cls[cl.get(s)]];let prev=s,cur=n0,endC=-1;
+      while(true){vis.add(cur);idxs.push(cur);pts.push(P(cur));
+        const nx=nbs.get(cur).find(j=>j!==prev&&!(vis.has(j)&&!isNode.get(j)));
+        if(nx===undefined)break;
+        if(isNode.get(nx)){idxs.push(nx);pts.push(cls[cl.get(nx)]);endC=cl.get(nx);break}
+        prev=cur;cur=nx}
+      chains.push({pts,idxs,a:cl.get(s),b:endC,closed:false})}}
+  for(const s of pix){if(isNode.get(s)||vis.has(s))continue;
+    const idxs=[],pts=[];let prev=-1,cur=s;
+    while(true){vis.add(cur);idxs.push(cur);pts.push(P(cur));const nx=nbs.get(cur).find(j=>j!==prev&&!vis.has(j));if(nx===undefined)break;prev=cur;cur=nx}
+    if(pts.length>=3)pts.push(pts[0]);chains.push({pts,idxs,a:-1,b:-1,closed:true})}
+  for(const c of chains)c.len=pathLen(c.pts);
+  // ごく短い連結(交点が2つに割れたもの)は、1つの交点にまとめる
+  {const par=cls.map((_,i)=>i);const fd=i=>{while(par[i]!==i){par[i]=par[par[i]];i=par[i]}return i};
+   for(const c of chains){if(!c.closed&&c.a>=0&&c.b>=0&&c.a!==c.b&&c.len<=5){par[fd(c.a)]=fd(c.b);c.dead=true}}
+   for(const c of chains){if(c.a>=0)c.a=fd(c.a);if(c.b>=0)c.b=fd(c.b)}}
+  // ひげ除去
+  for(let pass=0;pass<2&&spur>0;pass++){
+    const dg=new Map();for(const c of chains){if(c.dead)continue;if(c.a>=0)dg.set(c.a,(dg.get(c.a)||0)+1);if(c.b>=0)dg.set(c.b,(dg.get(c.b)||0)+1)}
+    for(const c of chains){if(c.dead||c.closed||c.len>=spur)continue;
+      const aLeaf=(c.a>=0&&dg.get(c.a)===1),bLeaf=(c.b<0)||(dg.get(c.b)===1);
+      const aJ=c.a>=0&&dg.get(c.a)>=3,bJ=c.b>=0&&dg.get(c.b)>=3;
+      if((aLeaf&&bJ)||(bLeaf&&aJ))c.dead=true}}
+  const live=chains.filter(c=>!c.dead);
+  const owner=new Int32Array(w*h).fill(-1);live.forEach((c,k)=>{for(const i of c.idxs)owner[i]=k});
+  const nodeChains=new Map();live.forEach((c,k)=>{if(c.a>=0){(nodeChains.get(c.a)||nodeChains.set(c.a,[]).get(c.a)).push({ci:k,end:0})}if(c.b>=0){(nodeChains.get(c.b)||nodeChains.set(c.b,[]).get(c.b)).push({ci:k,end:1})}});
+  return{chains:live,owner,nodeChains}}
+function buildTrace(){
+  if(!bg.img){msg('先に背景画像を開いてね。');return}
+  const P={delta:+$('tDelta').value,r:+$('tR').value,spur:+$('tSpur').value};
+  const f=Math.max(1,Math.max(bg.w,bg.h)/1400);const ww=Math.max(4,Math.round(bg.w/f)),hh=Math.max(4,Math.round(bg.h/f));
+  const c=document.createElement('canvas');c.width=ww;c.height=hh;const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,ww,hh);x.drawImage(bg.img,0,0,ww,hh);
+  const d=x.getImageData(0,0,ww,hh).data;const gray=new Float32Array(ww*hh);for(let i=0;i<ww*hh;i++)gray[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];
+  const iw=ww+1,integ=new Float64Array(iw*(hh+1));
+  for(let y=0;y<hh;y++){let row=0;for(let xx=0;xx<ww;xx++){row+=gray[y*ww+xx];integ[(y+1)*iw+xx+1]=integ[y*iw+xx+1]+row}}
+  const rw=Math.max(6,Math.round(Math.min(ww,hh)/35));const bin=new Uint8Array(ww*hh);
+  for(let y=0;y<hh;y++){const y0=Math.max(0,y-rw),y1=Math.min(hh,y+rw+1);for(let xx=0;xx<ww;xx++){const x0=Math.max(0,xx-rw),x1=Math.min(ww,xx+rw+1);
+    const sum=integ[y1*iw+x1]-integ[y0*iw+x1]-integ[y1*iw+x0]+integ[y0*iw+x0];const mean=sum/((x1-x0)*(y1-y0));bin[y*ww+xx]=gray[y*ww+xx]<mean-P.delta?1:0}}
+  const dil=dilate(bin,ww,hh,P.r);const sk=dil.slice();thin(sk,ww,hh);
+  const T=skelChains(sk,ww,hh,P.spur);
+  const ov=document.createElement('canvas');ov.width=ww;ov.height=hh;const ox=ov.getContext('2d');const im=ox.createImageData(ww,hh);
+  for(let i=0;i<ww*hh;i++){if(sk[i]){im.data[i*4]=220;im.data[i*4+1]=0;im.data[i*4+2]=200;im.data[i*4+3]=255}else if(dil[i]){im.data[i*4]=255;im.data[i*4+1]=150;im.data[i*4+2]=0;im.data[i*4+3]=70}}
+  ox.putImageData(im,0,0);
+  trace={...T,f,ww,hh,overlay:ov,consumed:new Set()};
+  msg(`芯線を ${T.chains.length}本 見つけました。`);render()}
+function scheduleTrace(){clearTimeout(traceTimer);traceTimer=setTimeout(()=>{if(tool==='trace')buildTrace()},300)}
+function followPath(ci,used){
+  const T=trace,ch=T.chains;
+  const extend=(path,cl)=>{
+    while(cl>=0){const cands=(T.nodeChains.get(cl)||[]).filter(x=>!used.has(x.ci)&&!T.consumed.has(x.ci));if(!cands.length)break;
+      const k=Math.min(path.length-1,6);if(k<1)break;const a=path[path.length-1],b=path[path.length-1-k];const v1={x:a.x-b.x,y:a.y-b.y};
+      let best=null,bt=Infinity;
+      for(const cd of cands){const seq=cd.end===0?ch[cd.ci].pts:ch[cd.ci].pts.slice().reverse();const k2=Math.min(seq.length-1,6);if(k2<1)continue;
+        const v2={x:seq[k2].x-seq[0].x,y:seq[k2].y-seq[0].y};const cs=(v1.x*v2.x+v1.y*v2.y)/((Math.hypot(v1.x,v1.y)*Math.hypot(v2.x,v2.y))||1);const turn=Math.acos(Math.max(-1,Math.min(1,cs)));
+        if(turn<bt){bt=turn;best={cd,seq}}}
+      if(!best||bt>55*Math.PI/180)break;
+      used.add(best.cd.ci);for(let i=1;i<best.seq.length;i++)path.push(best.seq[i]);
+      cl=best.cd.end===0?ch[best.cd.ci].b:ch[best.cd.ci].a}
+    return path};
+  let path=ch[ci].pts.slice();used.add(ci);
+  if(ch[ci].closed)return{path,closed:true};
+  path=extend(path,ch[ci].b);path.reverse();path=extend(path,ch[ci].a);path.reverse();
+  const closed=path.length>3&&dist(path[0],path[path.length-1])<1e-6;
+  return{path,closed}}
+function dpSimplify(pts,eps){if(pts.length<3)return pts;const keep=new Uint8Array(pts.length);keep[0]=keep[pts.length-1]=1;const st=[[0,pts.length-1]];
+  while(st.length){const[a,b]=st.pop();let md=0,mi=-1;for(let i=a+1;i<b;i++){const d=nearSeg(pts[i],pts[a],pts[b]).d;if(d>md){md=d;mi=i}}if(md>eps&&mi>=0){keep[mi]=1;st.push([a,mi],[mi,b])}}
+  return pts.filter((_,i)=>keep[i])}
+/* ---------- 自動トレース: 円・楕円・円弧への置き換え ---------- */
+function cubicRoots(a,b,c){const p=b-a*a/3,q=2*a*a*a/27-a*b/3+c,sh=a/3,out=[];
+  if(Math.abs(p)<1e-14){out.push(Math.cbrt(-q)-sh);return out}
+  const D=q*q/4+p*p*p/27;
+  if(D>0){const s=Math.sqrt(D);out.push(Math.cbrt(-q/2+s)+Math.cbrt(-q/2-s)-sh)}
+  else{const m=2*Math.sqrt(-p/3),ph=Math.acos(Math.max(-1,Math.min(1,(3*q/(2*p))*Math.sqrt(-3/p))))/3;for(let k=0;k<3;k++)out.push(m*Math.cos(ph-TAU*k/3)-sh)}
+  return out}
+function inv3(m){const[a,b,c,d,e,f,g,h,i]=[m[0][0],m[0][1],m[0][2],m[1][0],m[1][1],m[1][2],m[2][0],m[2][1],m[2][2]];
+  const A=e*i-f*h,B=-(d*i-f*g),C=d*h-e*g,det=a*A+b*B+c*C;if(Math.abs(det)<1e-18)return null;
+  return[[A/det,-(b*i-c*h)/det,(b*f-c*e)/det],[B/det,(a*i-c*g)/det,-(a*f-c*d)/det],[C/det,-(a*h-b*g)/det,(a*e-b*d)/det]]}
+function mm3(a,b){const r=[[0,0,0],[0,0,0],[0,0,0]];for(let i=0;i<3;i++)for(let j=0;j<3;j++)for(let k=0;k<3;k++)r[i][j]+=a[i][k]*b[k][j];return r}
+function fitEllipse(P){
+  const n=P.length;if(n<8)return null;let mx=0,my=0;for(const p of P){mx+=p.x;my+=p.y}mx/=n;my/=n;
+  let sc=0;for(const p of P)sc=Math.max(sc,Math.abs(p.x-mx),Math.abs(p.y-my));if(sc<1e-9)return null;
+  const S1=[[0,0,0],[0,0,0],[0,0,0]],S2=[[0,0,0],[0,0,0],[0,0,0]],S3=[[0,0,0],[0,0,0],[0,0,0]];
+  for(const p of P){const x=(p.x-mx)/sc,y=(p.y-my)/sc,d1=[x*x,x*y,y*y],d2=[x,y,1];
+    for(let i=0;i<3;i++)for(let j=0;j<3;j++){S1[i][j]+=d1[i]*d1[j];S2[i][j]+=d1[i]*d2[j];S3[i][j]+=d2[i]*d2[j]}}
+  const S3i=inv3(S3);if(!S3i)return null;
+  const S2t=[[0,0,0],[0,0,0],[0,0,0]];for(let i=0;i<3;i++)for(let j=0;j<3;j++)S2t[i][j]=S2[j][i];
+  const Tm=mm3(S3i,S2t);for(let i=0;i<3;i++)for(let j=0;j<3;j++)Tm[i][j]=-Tm[i][j];
+  const S2T=mm3(S2,Tm);const M0=[[0,0,0],[0,0,0],[0,0,0]];for(let i=0;i<3;i++)for(let j=0;j<3;j++)M0[i][j]=S1[i][j]+S2T[i][j];
+  const M=[M0[2].map(v=>v*.5),M0[1].map(v=>-v),M0[0].map(v=>v*.5)];
+  const tr=M[0][0]+M[1][1]+M[2][2];
+  const c2=(M[0][0]*M[1][1]-M[0][1]*M[1][0])+(M[0][0]*M[2][2]-M[0][2]*M[2][0])+(M[1][1]*M[2][2]-M[1][2]*M[2][1]);
+  const det=M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1])-M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0])+M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
+  let best=null;
+  for(const lam of cubicRoots(-tr,c2,-det)){
+    const R=[[M[0][0]-lam,M[0][1],M[0][2]],[M[1][0],M[1][1]-lam,M[1][2]],[M[2][0],M[2][1],M[2][2]-lam]];
+    let v=null,vn=0;for(const[i,j]of[[0,1],[0,2],[1,2]]){const a=R[i],b=R[j];const c=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];const nn=Math.hypot(...c);if(nn>vn){vn=nn;v=c}}
+    if(!v||vn<1e-14)continue;const nn=Math.hypot(...v);v=v.map(t=>t/nn);
+    const cond=4*v[0]*v[2]-v[1]*v[1];if(cond>0&&(!best||cond>best.cond))best={v,cond}}
+  if(!best)return null;
+  const[A,B,C]=best.v;const DEF=[0,1,2].map(i=>Tm[i][0]*A+Tm[i][1]*B+Tm[i][2]*C);const[D,E,F]=DEF;
+  const det2=A*C-B*B/4;if(det2<=0)return null;
+  const cx=(B*E-2*C*D)/(4*det2),cy=(B*D-2*A*E)/(4*det2);
+  const k=-(A*cx*cx+B*cx*cy+C*cy*cy+D*cx+E*cy+F);
+  const th=.5*Math.atan2(B,A-C),h=(A+C)/2,q=Math.hypot((A-C)/2,B/2),l1=h+q,l2=h-q;
+  if(!(k/l1>0&&k/l2>0))return null;
+  return{cx:cx*sc+mx,cy:cy*sc+my,rx:Math.sqrt(k/l1)*sc,ry:Math.sqrt(k/l2)*sc,rot:th}}
+function ellDist(m,p){const c=Math.cos(m.rot),s=Math.sin(m.rot),dx=p.x-m.cx,dy=p.y-m.cy,u=dx*c+dy*s,v=-dx*s+dy*c;
+  const rho=Math.hypot(u/m.rx,v/m.ry),g=Math.hypot(u/(m.rx*m.rx),v/(m.ry*m.ry));if(g<1e-12)return Math.min(m.rx,m.ry);return Math.abs(rho-1)*rho/g}
+function ellAng(m,p){const c=Math.cos(m.rot),s=Math.sin(m.rot),dx=p.x-m.cx,dy=p.y-m.cy;return Math.atan2((-dx*s+dy*c)/m.ry,(dx*c+dy*s)/m.rx)}
+function fitCircle(P){const n=P.length;if(n<6)return null;let mx=0,my=0;for(const p of P){mx+=p.x;my+=p.y}mx/=n;my/=n;
+  let Suu=0,Suv=0,Svv=0,Suuu=0,Svvv=0,Suvv=0,Svuu=0;
+  for(const p of P){const u=p.x-mx,v=p.y-my;Suu+=u*u;Suv+=u*v;Svv+=v*v;Suuu+=u*u*u;Svvv+=v*v*v;Suvv+=u*v*v;Svuu+=v*u*u}
+  const det=Suu*Svv-Suv*Suv;if(Math.abs(det)<1e-9)return null;
+  const a=.5*(Suuu+Suvv),b=.5*(Svvv+Svuu),uc=(a*Svv-b*Suv)/det,vc=(Suu*b-Suv*a)/det;
+  const r2=uc*uc+vc*vc+(Suu+Svv)/n;if(r2<=0)return null;return{cx:uc+mx,cy:vc+my,r:Math.sqrt(r2)}}
+const circDist=(m,p)=>Math.abs(Math.hypot(p.x-m.cx,p.y-m.cy)-m.r);
+const circAng=(m,p)=>Math.atan2(p.y-m.cy,p.x-m.cx);
+function angGap(angs){ // 円周上の角度の並びから、最大の空き(始点側の角度と空きの大きさ)
+  const a=angs.slice().sort((x,y)=>x-y);let best=-1,bi=0;
+  for(let i=0;i<a.length;i++){const nx=i+1<a.length?a[i+1]:a[0]+TAU;const g=nx-a[i];if(g>best){best=g;bi=i}}
+  return{gap:best,start:a[(bi+1)%a.length],end:a[bi]}}
+function findShape(ci){
+  if(!trace||!$('tShape').checked)return null;
+  const T=trace,ch=T.chains,seed=ch[ci];if(seed.pts.length<10||seed.len<12)return null;
+  const rel=(+$('tFit').value)/100;const pool=[];ch.forEach((c,k)=>{if(!T.consumed.has(k))pool.push(k)});
+  const a=seed.pts[0],b=seed.pts[seed.pts.length-1];
+  if(!seed.closed){let md=0;for(const p of seed.pts)md=Math.max(md,nearSeg(p,a,b).d);if(md<Math.max(2.5,.012*dist(a,b)))return null}
+  const maxR=.7*Math.max(T.ww,T.hh);
+  const run=(fit,dfn,afn,rad)=>{
+    let m=fit(seed.pts);if(!m)return null;let tol=0;
+    for(let it=0;it<6&&m;it++){tol=Math.min(.15*rad(m),Math.max(3,rel*rad(m)));const inP=[];
+      for(const k of pool)for(const p of ch[k].pts)if(dfn(m,p)<tol)inP.push(p);
+      if(inP.length<8)return null;const nm=fit(inP);if(!nm)return null;m=nm}
+    tol=Math.min(.15*rad(m),Math.max(3,rel*rad(m)));
+    const members=new Set(),mp=[],ma=[];let sd=0;
+    for(const k of pool){const pts=ch[k].pts;let ok=0;for(const p of pts)if(dfn(m,p)<tol)ok++;
+      if((pts.length>=8||k===ci)&&ok/pts.length>=.85){members.add(k);for(const p of pts){const d=dfn(m,p);ma.push(p);if(d<tol){mp.push(p);sd+=d}}}}
+    if(!members.has(ci)||mp.length<10||sd/mp.length>.5*tol)return null;
+    const g=angGap(ma.map(p=>afn(m,p)));return{m,members,mp,gap:g.gap,start:g.start,end:g.end,cov:1-g.gap/TAU}};
+  const f=T.f;
+  // 楕円・円
+  const e=run(fitEllipse,ellDist,ellAng,m=>Math.sqrt(m.rx*m.ry));
+  if(e&&e.cov>=.9&&Math.min(e.m.rx,e.m.ry)>=4&&Math.max(e.m.rx,e.m.ry)<=maxR&&Math.min(e.m.rx,e.m.ry)/Math.max(e.m.rx,e.m.ry)>=.1){
+    let{cx,cy,rx,ry,rot}=e.m;const asp=Math.min(rx,ry)/Math.max(rx,ry);let kind='ell';
+    if(asp>=.93){rx=ry=(rx+ry)/2;rot=0;kind='circle'}
+    return{kind,members:e.members,item:{type:'ell',cx:cx*f,cy:-cy*f,rx:rx*f,ry:ry*f,rot:-rot,n:NSEG()}}}
+  // 円弧
+  const c=run(fitCircle,circDist,circAng,m=>m.r);
+  if(c&&c.m.r>=6&&c.m.r<=3*Math.max(T.ww,T.hh)){
+    const sw=TAU-c.gap;if(sw<35*Math.PI/180||c.cov>=.9)return null;
+    const chord=2*c.m.r*Math.sin(Math.min(sw,Math.PI)/2),sag=c.m.r*(1-Math.cos(Math.min(sw,Math.PI)/2));if(sw<Math.PI&&sag<Math.max(3,.03*chord))return null;
+    const P=an=>({x:(c.m.cx+c.m.r*Math.cos(an))*f,y:-(c.m.cy+c.m.r*Math.sin(an))*f});
+    return{kind:'arc',members:c.members,item:{type:'arc',p1:P(c.start),p2:P(c.start+sw/2),p3:P(c.start+sw),n:NSEG()}}}
+  return null}
+function traceToWorld(path,closed){
+  const eps=(+$('tEps').value)/10;let pts=path;
+  if(closed){const m=Math.floor(pts.length/2);const a=dpSimplify(pts.slice(0,m+1),eps),b=dpSimplify(pts.slice(m),eps);pts=a.concat(b.slice(1));pts=pts.slice(0,pts.length-1)}
+  else pts=dpSimplify(pts,eps);
+  const f=trace.f;return{pts:pts.map(p=>({x:p.x*f,y:-p.y*f})),closed}}
+function traceHover(){
+  hover=null;if(!trace||tool!=='trace')return;
+  const f=trace.f;const px=Math.round(raw.x/f-.5),py=Math.round(-raw.y/f-.5);const w=trace.ww,h=trace.hh;const R=Math.max(3,Math.round(9/view.s/f));
+  let best=-1,bd=Infinity;
+  for(let dy=-R;dy<=R;dy++)for(let dx=-R;dx<=R;dx++){const x=px+dx,y=py+dy;if(x<0||y<0||x>=w||y>=h)continue;const o=trace.owner[y*w+x];if(o<0||trace.consumed.has(o))continue;const d=dx*dx+dy*dy;if(d<bd){bd=d;best=o}}
+  if(best<0)return;const used=new Set();const sh=findShape(best);if(sh){hover={type:'trace',ci:best,used:sh.members,shape:sh.item,path:geom(sh.item).pts.map(p=>({x:p.x/trace.f,y:-p.y/trace.f})),closed:geom(sh.item).closed};return}const r=followPath(best,used);hover={type:'trace',ci:best,used,path:r.path,closed:r.closed}}
+function commitTrace(){
+  if(!hover||hover.type!=='trace')return;
+  if(hover.shape){pushUndo();addItem(JSON.parse(JSON.stringify(hover.shape)));for(const c of hover.used)trace.consumed.add(c);changed();hover=null;traceHover();return}
+  const w=traceToWorld(hover.path,hover.closed);if(w.pts.length<2)return;
+  pushUndo();addItem(mkPoly(w.pts,w.closed));for(const c of hover.used)trace.consumed.add(c);changed();hover=null;traceHover()}
+function traceAll(){
+  if(!trace){buildTrace();if(!trace)return}
+  const minLen=+$('tMin').value;const order=trace.chains.map((c,i)=>i).sort((a,b)=>trace.chains[b].len-trace.chains[a].len);
+  const used=new Set(trace.consumed);const out=[];const cnt={circle:0,ell:0,arc:0};
+  const consumedBefore=trace.consumed;trace.consumed=new Set(used);
+  for(const ci of order){if(trace.consumed.has(ci))continue;const sh=findShape(ci);if(!sh)continue;
+    for(const k of sh.members)trace.consumed.add(k);cnt[sh.kind]++;out.push({shape:sh.item})}
+  for(const k of trace.consumed)used.add(k);
+  trace.consumed=consumedBefore;
+  for(const ci of order){if(used.has(ci))continue;const u2=new Set();const r=followPath(ci,{has:x=>used.has(x)||u2.has(x),add:x=>u2.add(x)});
+    for(const x of u2)used.add(x);if(pathLen(r.path)<minLen)continue;const w=traceToWorld(r.path,r.closed);if(w.pts.length>=2)out.push(w)}
+  if(!out.length){msg('線にできるものがありませんでした(感度や最小の長さを調整してね)。');return}
+  pushUndo();let nl=0;for(const w of out){if(w.shape)addItem(w.shape);else{addItem(mkPoly(w.pts,w.closed));nl++}}for(const x of used)trace.consumed.add(x);changed();
+  const parts=[];if(cnt.circle)parts.push(`円${cnt.circle}`);if(cnt.ell)parts.push(`楕円${cnt.ell}`);if(cnt.arc)parts.push(`円弧${cnt.arc}`);if(nl)parts.push(`連続線${nl}`);
+  msg(`置き換え結果: ${parts.join(' / ')}`)}
+
+/* ---------- DXF ---------- */
+function bulgeArc(a,b,bu){if(!bu)return[b];const d=dist(a,b);if(d<1e-12)return[b];const th=4*Math.atan(bu);const r=d/(2*Math.sin(Math.abs(th)/2));
+  const h=(d/2)*(1-bu*bu)/(2*bu);const nx=-(b.y-a.y)/d,ny=(b.x-a.x)/d;const c={x:(a.x+b.x)/2+nx*h,y:(a.y+b.y)/2+ny*h};
+  const a0=Math.atan2(a.y-c.y,a.x-c.x);const n=Math.max(2,Math.ceil(Math.abs(th)/(TAU/48)));const out=[];
+  for(let i=1;i<=n;i++){const t=a0+th*i/n;out.push({x:c.x+r*Math.cos(t),y:c.y+r*Math.sin(t)})}out[n-1]={x:b.x,y:b.y};return out}
+function parseDXF(text){
+  const L=text.replace(/^﻿/,'').split(/\r?\n/);const g=[];for(let i=0;i+1<L.length;i+=2)g.push([parseInt(L[i],10),L[i+1].trim()]);
+  const recs=[];let inEnt=false,cur=null,poly=null;
+  for(let i=0;i<g.length;i++){const[c,v]=g[i];
+    if(c===0&&v==='SECTION'){const nx=g[i+1];inEnt=!!(nx&&nx[0]===2&&nx[1]==='ENTITIES');continue}
+    if(c===0&&v==='ENDSEC'){inEnt=false;cur=null;poly=null;continue}
+    if(!inEnt)continue;
+    if(c===0){
+      if(v==='VERTEX'&&poly){cur={t:v,g:[]};poly.vs.push(cur);continue}
+      if(v==='SEQEND'){poly=null;cur=null;continue}
+      cur={t:v,g:[],vs:[]};recs.push(cur);poly=v==='POLYLINE'?cur:null;continue}
+    if(cur)cur.g.push([c,v])}
+  const num=(r,c)=>{const e=r.g.find(x=>x[0]===c);return e?parseFloat(e[1]):NaN};
+  const out=[];const skipped={};
+  for(const r of recs){
+    if(r.t==='LINE'){const a={x:num(r,10),y:num(r,20)},b={x:num(r,11),y:num(r,21)};if([a.x,a.y,b.x,b.y].every(isFinite))out.push(mkPoly([a,b],false))}
+    else if(r.t==='LWPOLYLINE'){const vs=[];for(const[c,v]of r.g){if(c===10)vs.push({x:parseFloat(v),y:0,b:0});else if(c===20&&vs.length)vs[vs.length-1].y=parseFloat(v);else if(c===42&&vs.length)vs[vs.length-1].b=parseFloat(v)}
+      const closed=(num(r,70)||0)&1;out.push(polyFromVerts(vs,closed))}
+    else if(r.t==='POLYLINE'){const vs=r.vs.map(v=>({x:num(v,10),y:num(v,20),b:num(v,42)||0}));const closed=(num(r,70)||0)&1;out.push(polyFromVerts(vs,closed))}
+    else if(r.t==='CIRCLE'){const x=num(r,10),y=num(r,20),rr=num(r,40);if([x,y,rr].every(isFinite))out.push({type:'ell',cx:x,cy:y,rx:rr,ry:rr,rot:0,n:NSEG()})}
+    else if(r.t==='ARC'){const x=num(r,10),y=num(r,20),rr=num(r,40);let a0=num(r,50)*Math.PI/180,a1=num(r,51)*Math.PI/180;if([x,y,rr,a0,a1].every(isFinite)){let sw=norm(a1-a0);if(sw===0)sw=TAU;const n=Math.max(2,Math.ceil(sw/(TAU/48)));const pts=[];for(let i=0;i<=n;i++){const a=a0+sw*i/n;pts.push({x:x+rr*Math.cos(a),y:y+rr*Math.sin(a)})}out.push(mkPoly(pts,false))}}
+    else skipped[r.t]=(skipped[r.t]||0)+1}
+  return{out:out.filter(Boolean),skipped}}
+function polyFromVerts(vs,closed){
+  const pts=[];const n=vs.length;if(n<2)return null;
+  pts.push({x:vs[0].x,y:vs[0].y});
+  const segs=closed?n:n-1;
+  for(let i=0;i<segs;i++){const a=vs[i],b=vs[(i+1)%n];const arr=bulgeArc(a,b,a.b);for(const p of arr)pts.push({x:p.x,y:p.y})}
+  if(closed&&pts.length>1&&dist(pts[0],pts[pts.length-1])<1e-9)pts.pop();
+  return mkPoly(pts,closed)}
+function toDXF(){
+  const f=v=>String(+v.toFixed(6));
+  const o=['0','SECTION','2','HEADER','9','$ACADVER','1','AC1009','0','ENDSEC','0','SECTION','2','TABLES','0','TABLE','2','LAYER','70','1','0','LAYER','2','0','70','0','62','7','6','CONTINUOUS','0','ENDTAB','0','ENDSEC','0','SECTION','2','ENTITIES'];
+  for(const it of items){const g=geom(it);if(g.pts.length<2)continue;
+    o.push('0','POLYLINE','8','0','66','1','10','0','20','0','30','0','70',g.closed?'1':'0');
+    for(const p of g.pts)o.push('0','VERTEX','8','0','10',f(p.x),'20',f(p.y),'30','0');
+    o.push('0','SEQEND','8','0')}
+  o.push('0','ENDSEC','0','EOF');return o.join('\r\n')+'\r\n'}
+function saveDXF(){
+  if(!items.length){msg('保存する図形がありません。');return}
+  const blob=new Blob([toDXF()],{type:'application/octet-stream'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='trace.dxf';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
+  msg(`DXFを保存しました(${items.length}図形)。`)}
+function loadDXFText(t){
+  const r=parseDXF(t);if(!r.out.length){msg('DXFから読める図形(LINE/ポリライン/ARC/CIRCLE)が見つかりませんでした。');return}
+  pushUndo();for(const o of r.out)addItem(o);changed();fit();
+  const sk=Object.entries(r.skipped).map(([k,v])=>`${k}×${v}`).join(' ');msg(`${r.out.length}図形を読み込みました。${sk?' 未対応で無視: '+sk:''}`)}
+
+/* ---------- 画像 ---------- */
+function setBg(img,w,h){bg.img=img;bg.w=w;bg.h=h;trace=null;fit();msg(`背景画像を読み込みました(${w}×${h})。自動トレースやなぞり描きができます。`)}
+function fitBg(src,w,h){
+  const MAX=4096;
+  if(Math.max(w,h)>MAX){const k=MAX/Math.max(w,h);const c=document.createElement('canvas');c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext('2d').drawImage(src,0,0,c.width,c.height);src=c;w=c.width;h=c.height}
+  setBg(src,w,h);$('bgShow').checked=true;bg.show=true}
+function loadImageFile(file){
+  msg(`画像を読み込み中… ${file.name}`);
+  const fail=()=>msg(`この画像は読み込めませんでした(${file.type||'形式不明'})。HEICなどは、JPG/PNGに変換してね。`,9000);
+  // 1) ファイルから直接デコード(blob URLを使わないので、プレビュー枠でも動く)
+  const viaReader=()=>{const fr=new FileReader();fr.onload=()=>{const im=new Image();im.onload=()=>{if(im.naturalWidth)fitBg(im,im.naturalWidth,im.naturalHeight);else fail()};im.onerror=fail;im.src=fr.result};fr.onerror=fail;fr.readAsDataURL(file)};
+  if(window.createImageBitmap){createImageBitmap(file).then(bm=>fitBg(bm,bm.width,bm.height)).catch(viaReader)}
+  else viaReader()}
+
+/* ---------- 表示 ---------- */
+function fit(){
+  const b=bboxOf(items);let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  if(b){x0=b.x0;y0=b.y0;x1=b.x1;y1=b.y1}
+  if(bg.img){x0=Math.min(x0,0);x1=Math.max(x1,bg.w);y0=Math.min(y0,-bg.h);y1=Math.max(y1,0)}
+  if(x0>x1){x0=-50;x1=50;y0=-50;y1=50}
+  const w=Math.max(x1-x0,1e-6),h=Math.max(y1-y0,1e-6);
+  view.s=Math.min(W/w,H/h)*.92;view.cx=(x0+x1)/2;view.cy=(y0+y1)/2;render()}
+function resize(){const r=cv.getBoundingClientRect();dpr=window.devicePixelRatio||1;W=Math.max(1,r.width);H=Math.max(1,r.height);cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);render()}
+function pathOf(pts,closed){ctx.beginPath();pts.forEach((p,i)=>{const q=S(p);if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y)});if(closed)ctx.closePath()}
+function sq(p,fill){const q=S(p);ctx.beginPath();ctx.rect(q.x-4,q.y-4,8,8);ctx.fillStyle=fill||'#fff';ctx.fill();ctx.strokeStyle='#2563eb';ctx.lineWidth=1.5;ctx.stroke()}
+/* ---------- 閉じた領域(塗りつぶし表示) ---------- */
+let loopCache=null,loopVer=-1;
+function closedLoops(force){
+  if(!force&&loopCache&&loopVer===ver)return loopCache;
+  const tolN=Math.max(1e-9,worldDiag()*1e-6);const loops=[],open=[];
+  for(const it of items){const g=geom(it);if(g.pts.length<2)continue;if(g.closed){if(g.pts.length>=3)loops.push(g.pts)}else open.push(g.pts)}
+  const nodes=[],hash=new Map(),cs=tolN*4;
+  const nodeOf=p=>{const ci=Math.round(p.x/cs),cj=Math.round(p.y/cs);
+    for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){const l=hash.get((ci+di)+','+(cj+dj));if(l)for(const n of l)if(dist(nodes[n].p,p)<=tolN)return n}
+    const id=nodes.length;nodes.push({p,ends:[]});const k=ci+','+cj;let l=hash.get(k);if(!l){l=[];hash.set(k,l)}l.push(id);return id};
+  const info=open.map(pts=>({pts,a:nodeOf(pts[0]),b:nodeOf(pts[pts.length-1])}));
+  info.forEach((o,i)=>{if(o.a===o.b){o.self=true;return}nodes[o.a].ends.push({i,e:0});nodes[o.b].ends.push({i,e:1})});
+  const used=new Set();
+  info.forEach((o,i)=>{if(o.self&&o.pts.length>=4){loops.push(o.pts.slice(0,-1));used.add(i)}});
+  info.forEach((o,i)=>{if(used.has(i)||o.self)return;
+    used.add(i);const path=o.pts.slice();let node=o.b,ok=true,guard=0;
+    while(guard++<info.length+2){
+      if(node===o.a){ok=nodes[o.a].ends.length===2;break}
+      const nd=nodes[node];if(nd.ends.length!==2){ok=false;break}
+      const nx=nd.ends.find(x=>!used.has(x.i));if(!nx){ok=false;break}
+      const q=info[nx.i];used.add(nx.i);const pp=nx.e===0?q.pts:q.pts.slice().reverse();
+      for(let k=1;k<pp.length;k++)path.push(pp[k]);node=nx.e===0?q.b:q.a}
+    if(ok&&path.length>=4){path.pop();loops.push(path)}});
+  // 入れ子の深さで向きをそろえる(偶数=塗る、奇数=抜く)。交わっているだけの丸は、どちらも塗る(和集合)
+  const bb=loops.map(pts=>{let x0=1e300,y0=1e300,x1=-1e300,y1=-1e300;for(const p of pts){x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y)}return{x0,y0,x1,y1}});
+  const inside=(p,pts)=>{let c=false;for(let i=0,j=pts.length-1;i<pts.length;j=i++){const a=pts[i],b=pts[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)c=!c}return c};
+  const out=loops.map((pts,i)=>{let depth=0;const step=Math.max(1,Math.floor(pts.length/12));
+    for(let j=0;j<loops.length;j++){if(j===i)continue;const A=bb[i],B=bb[j];
+      if(A.x0<B.x0||A.y0<B.y0||A.x1>B.x1||A.y1>B.y1)continue;
+      let all=true;for(let k=0;k<pts.length;k+=step)if(!inside(pts[k],loops[j])){all=false;break}
+      if(all)depth++}
+    let ar=0;for(let k=0;k<pts.length;k++){const a=pts[k],b=pts[(k+1)%pts.length];ar+=a.x*b.y-b.x*a.y}
+    const wantCCW=depth%2===0;return (ar>0)===wantCCW?pts:pts.slice().reverse()});
+  loopCache=out;loopVer=ver;return out}
+function render(){
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  if(bg.img&&bg.show){const a=S({x:0,y:0});ctx.globalAlpha=bg.alpha;ctx.drawImage(bg.img,a.x,a.y,bg.w*view.s,bg.h*view.s);ctx.globalAlpha=1}
+  if(tool==='trace'&&trace&&$('tOv').checked){const a=S({x:0,y:0});ctx.imageSmoothingEnabled=false;ctx.drawImage(trace.overlay,a.x,a.y,bg.w*view.s,bg.h*view.s);ctx.imageSmoothingEnabled=true}
+  ctx.lineJoin='round';ctx.lineCap='round';
+  if($('fillOn').checked&&items.length){let nv=0;for(const it of items)nv+=(it.pts?it.pts.length:60);
+    const Ls=closedLoops(!!drag&&nv<5000);
+    if(Ls.length){ctx.beginPath();for(const pts of Ls){pts.forEach((p,i)=>{const q=S(p);if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y)});ctx.closePath()}
+      ctx.fillStyle='rgba(37,99,235,0.18)';ctx.fill('nonzero')}}
+  for(const it of items){const g=geom(it);const s=sel.has(it.id);pathOf(g.pts,g.closed);ctx.strokeStyle=s?'#2563eb':'#1f2937';ctx.lineWidth=s?2.4:1.6;ctx.stroke()}
+  if(pending&&pending.type==='autotrim'){ctx.strokeStyle='#ef4444';ctx.lineWidth=4;for(const st of pending.stubs.concat(pending.lens.map(x=>[x])))for(const[a,b]of st){const p=S(a),q=S(b);ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke()}}
+  if(hover){
+    if(hover.type==='trim'){ctx.strokeStyle='#ef4444';ctx.lineWidth=4;pathOf(hover.pts,false);ctx.stroke()}
+    else if(hover.type==='extend'){const a=S(hover.e.q),b=S(hover.t);ctx.strokeStyle='#16a34a';ctx.lineWidth=2.5;ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.setLineDash([]);ctx.beginPath();ctx.arc(b.x,b.y,5,0,TAU);ctx.fillStyle='#16a34a';ctx.fill()}
+    else if(hover.type==='trace'){const w=hover.shape?hover.path.map(p=>({x:p.x*trace.f,y:-p.y*trace.f})):hover.path.map(p=>({x:p.x*trace.f,y:-p.y*trace.f}));ctx.strokeStyle='#16a34a';ctx.lineWidth=3.5;pathOf(w,hover.closed);ctx.stroke()}
+  }
+  // 選択ハンドル
+  if(tool==='select'){const hs=handles();const L=selItems();
+    if(L.length>1||(L.length===1&&L[0].type==='ell')){
+      if(L.length>1){const b=bboxOf(L);if(b){const p=S({x:b.x0,y:b.y1}),q=S({x:b.x1,y:b.y0});ctx.strokeStyle='#2563eb';ctx.lineWidth=1;ctx.setLineDash([5,4]);ctx.strokeRect(p.x,p.y,q.x-p.x,q.y-p.y);ctx.setLineDash([])}}
+      else{const cs=hs.filter(h=>h.k==='ec');ctx.strokeStyle='#2563eb';ctx.lineWidth=1;ctx.setLineDash([5,4]);pathOf(cs.map(h=>({x:h.x,y:h.y})),true);ctx.stroke();ctx.setLineDash([])}}
+    const rot=hs.find(h=>h.k==='er'||h.k==='br');
+    if(rot){const L0=selItems();let c;if(L0.length===1&&L0[0].type==='ell'){const it=L0[0];const cc=Math.cos(it.rot),ss=Math.sin(it.rot);c={x:it.cx-it.ry*ss,y:it.cy+it.ry*cc}}else{const b=bboxOf(L0);c={x:(b.x0+b.x1)/2,y:b.y1}}
+      const a=S(c),q=S(rot);ctx.strokeStyle='#2563eb';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(q.x,q.y);ctx.stroke()}
+    for(const h of hs){if(h.k==='er'||h.k==='br'){const q=S(h);ctx.beginPath();ctx.arc(q.x,q.y,5,0,TAU);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle='#2563eb';ctx.lineWidth=1.5;ctx.stroke()}else sq(h)}}
+  // 描画中のプレビュー
+  if(dr){
+    ctx.strokeStyle='#2563eb';ctx.lineWidth=1.6;ctx.setLineDash([6,4]);
+    if(tool==='line'&&dr.pts.length){pathOf(dr.pts.concat([cur]),false);ctx.stroke();ctx.setLineDash([]);for(const p of dr.pts)sq(p,'#2563eb')}
+    else if(tool==='arc'&&dr.pts.length){const pts=dr.pts.length===1?[dr.pts[0],cur]:arcPts({p1:dr.pts[0],p2:dr.pts[1],p3:cur,n:NSEG()});pathOf(pts,false);ctx.stroke();ctx.setLineDash([])}
+    else if(tool==='ell'&&dr.p0){const e=ellFromDrag(dr.p0,raw,dr.shift);if(e){const g=geom(e);pathOf(g.pts,true);ctx.stroke()}const a=S(dr.p0),b=S(raw);ctx.strokeStyle='#94a3b8';ctx.lineWidth=1;ctx.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y)}
+    ctx.setLineDash([])}
+  if(showOpen){for(const p of openEnds()){const q=S(p);ctx.beginPath();ctx.arc(q.x,q.y,7,0,TAU);ctx.strokeStyle='#ef4444';ctx.lineWidth=2.5;ctx.stroke()}}
+  if(['line','arc','ell','select'].includes(tool)&&cur.kind&&!drag){const q=S(cur);ctx.beginPath();ctx.arc(q.x,q.y,5,0,TAU);ctx.strokeStyle=cur.kind==='始点'?'#16a34a':'#f59e0b';ctx.lineWidth=2.5;ctx.stroke()}
+  if(drag&&drag.t==='box'&&drag.moved){ctx.strokeStyle='#2563eb';ctx.fillStyle='rgba(37,99,235,.08)';ctx.lineWidth=1;ctx.setLineDash(drag.x1<drag.x0?[5,4]:[]);ctx.beginPath();ctx.rect(drag.x0,drag.y0,drag.x1-drag.x0,drag.y1-drag.y0);ctx.fill();ctx.stroke();ctx.setLineDash([])}
+}
+
+/* ---------- 円・楕円 ---------- */
+function ellFromDrag(a,b,shift){let w=b.x-a.x,h=b.y-a.y;if(shift){const m=Math.max(Math.abs(w),Math.abs(h));w=Math.sign(w||1)*m;h=Math.sign(h||1)*m}
+  if(Math.abs(w)*view.s<3||Math.abs(h)*view.s<3)return null;return{type:'ell',cx:a.x+w/2,cy:a.y+h/2,rx:Math.abs(w)/2,ry:Math.abs(h)/2,rot:0,n:NSEG()}}
+
+/* ---------- 入力 ---------- */
+function setTool(t){
+  tool=t;dr=null;drag=null;pending=null;hover=null;
+  document.querySelectorAll('#tools button').forEach(b=>b.classList.toggle('on',b.dataset.tool===t));
+  $('traceBox').classList.toggle('hide',t!=='trace');
+  if(t!=='select'&&t!=='trace')sel.clear();
+  if(t==='trace'){if(!bg.img)msg('先に背景画像を開いてね。');else if(!trace)buildTrace()}
+  setBar();render()}
+function finishLine(close){
+  if(!dr||!dr.pts)return;const pts=dr.pts;
+  if(pts.length>=2){let closed=!!close;let P=pts.slice();if(!closed&&P.length>=4&&dist(P[0],P[P.length-1])<1e-9){P.pop();closed=true}
+    if(closed&&P.length<3)closed=false;
+    pushUndo();const it=addItem(mkPoly(P,closed));sel.clear();changed()}
+  dr=null;render();updateMsg()}
+function mouse(ev){const r=cv.getBoundingClientRect();const sx=ev.clientX-r.left,sy=ev.clientY-r.top;raw=Wd(sx,sy);
+  let first=null;if(tool==='line'&&dr&&dr.pts.length>=3)first=dr.pts[0];
+  const skip=drag&&(drag.t==='v'||drag.t==='a')?[...drag.orig.keys()][0]:null;
+  cur=(tool==='select'&&!(drag&&(drag.t==='v'||drag.t==='a')))?{x:raw.x,y:raw.y,kind:''}:snapPoint(raw,skip,first);cur.sx=sx;cur.sy=sy;return{sx,sy}}
+function computeHover(){
+  hover=null;
+  if(tool==='trim'){const it=pickItem(raw,10/view.s);if(it){const P=trimPlan(it,raw);if(P)hover={type:'trim',it,P,pts:subPath(P,P.closed?P.lo:P.lo,P.hi)}}}
+  else if(tool==='extend'){const e=findEnd(raw,18/view.s);if(e){const t=extendTarget(e);if(t)hover={type:'extend',e,t};else hover={type:'none',e}}}
+  else if(tool==='trace')traceHover()}
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',ev=>{
+  cv.focus();cv.setPointerCapture(ev.pointerId);const m=mouse(ev);ev.sx=m.sx;ev.sy=m.sy;
+  if(ev.button===1||ev.button===2||spaceDown){panning={x:m.sx,y:m.sy,cx:view.cx,cy:view.cy,btn:ev.button,moved:false};return}
+  if(ev.button!==0)return;
+  if(pending)return;
+  if(tool==='select'){startDrag(ev);if(drag&&ev.shiftKey)drag.shiftKey=true;render();return}
+  if(tool==='line'){if(!dr)dr={pts:[]};const p={x:cur.x,y:cur.y};const last=dr.pts[dr.pts.length-1];
+    if(last&&dist(last,p)<1e-9){render();return}
+    if(cur.kind==='始点'&&dr.pts.length>=3){finishLine(true);return}
+    dr.pts.push(p);updateMsg();render();return}
+  if(tool==='arc'){if(!dr)dr={pts:[]};dr.pts.push({x:cur.x,y:cur.y});
+    if(dr.pts.length===3){const it={type:'arc',p1:dr.pts[0],p2:dr.pts[1],p3:dr.pts[2],n:NSEG()};if(!circ3(it.p1,it.p2,it.p3)){msg('3点が一直線上です。');dr=null}else{pushUndo();addItem(it);sel.clear();dr=null;changed()}}
+    updateMsg();render();return}
+  if(tool==='ell'){dr={p0:{x:cur.x,y:cur.y},shift:ev.shiftKey};render();return}
+  if(tool==='trim'){computeHover();if(hover&&hover.type==='trim'){applyTrim(hover.it,hover.P);computeHover()}else msg('その線は、ほかの線と交わっていないのでトリムできません。');render();return}
+  if(tool==='extend'){const e=findEnd(raw,18/view.s);if(!e){msg('延ばしたい線の端をクリックしてね。');return}const t=extendTarget(e);if(!t){msg('これ以上先に線がありません。');return}applyExtend(e,t);computeHover();render();return}
+  if(tool==='trace'){commitTrace();render();return}
+});
+cv.addEventListener('pointermove',ev=>{
+  const m=mouse(ev);
+  if(panning){const dx=(m.sx-panning.x)/view.s,dy=(m.sy-panning.y)/view.s;if(Math.hypot(m.sx-panning.x,m.sy-panning.y)>3)panning.moved=true;view.cx=panning.cx-dx;view.cy=panning.cy+dy;render();return}
+  if(drag){if(drag.t==='box'){drag.x1=m.sx;drag.y1=m.sy;drag.moved=true}else doDrag();render();return}
+  if(dr&&tool==='ell'){dr.shift=ev.shiftKey}
+  if(!ev.buttons)computeHover();
+  render();
+  $('info').textContent=`図形 ${items.length}${showOpen?` / 未接続 ${openEnds().length}`:''}  x:${raw.x.toFixed(1)} y:${raw.y.toFixed(1)}${cur.kind?' ['+cur.kind+']':''}`});
+cv.addEventListener('pointerup',ev=>{
+  const m=mouse(ev);
+  if(panning){const p=panning;panning=null;if(p.btn===2&&!p.moved&&tool==='line')finishLine(false);return}
+  if(drag){const d=drag;drag=null;
+    if(d.t==='box'){if(d.moved)finishBox(d);else if(!ev.shiftKey)sel.clear()}
+    else if(!d.moved&&d.t==='move'&&!ev.shiftKey){/* クリックのみ */}
+    changed();return}
+  if(tool==='ell'&&dr&&dr.p0){const e=ellFromDrag(dr.p0,raw,ev.shiftKey);dr=null;if(e){pushUndo();addItem(e);sel.clear();changed();msg('描いた円・楕円は、選択すると四隅のつまみで大きさや縦横比を変えられます。')}render()}
+});
+cv.addEventListener('dblclick',ev=>{
+  const m=mouse(ev);
+  if(tool==='line'){finishLine(false);return}
+  if(tool==='select'){const L=selItems();if(L.length===1&&L[0].type==='poly'){const it=L[0];
+    const vi=it.pts.findIndex(p=>{const q=S(p);return Math.hypot(q.x-m.sx,q.y-m.sy)<9});
+    if(vi>=0){if(it.pts.length>2){pushUndo();it.pts.splice(vi,1);changed()}return}
+    let best=-1,bd=8/view.s,bq=null;eachEdge(geom(it),(a,b,k)=>{const r=nearSeg(raw,a,b);if(r.d<bd){bd=r.d;best=k;bq=r.q}});
+    if(best>=0){pushUndo();it.pts.splice(best+1,0,{x:bq.x,y:bq.y});changed()}}}
+});
+cv.addEventListener('wheel',ev=>{ev.preventDefault();const r=cv.getBoundingClientRect();const sx=ev.clientX-r.left,sy=ev.clientY-r.top;const w0=Wd(sx,sy);
+  const f=Math.exp(-ev.deltaY*0.0015);view.s=Math.min(1e5,Math.max(1e-4,view.s*f));const w1=Wd(sx,sy);view.cx+=w0.x-w1.x;view.cy+=w0.y-w1.y;render()},{passive:false});
+window.addEventListener('keydown',ev=>{
+  const tag=(ev.target.tagName||'');if(tag==='INPUT'&&ev.target.type!=='range'&&ev.target.type!=='checkbox')return;
+  if(ev.code==='Space'){spaceDown=true;if(tag!=='BUTTON')ev.preventDefault();return}
+  const k=ev.key;
+  if((ev.ctrlKey||ev.metaKey)&&k.toLowerCase()==='z'){ev.preventDefault();ev.shiftKey?redo():undo();return}
+  if((ev.ctrlKey||ev.metaKey)&&k.toLowerCase()==='y'){ev.preventDefault();redo();return}
+  if((ev.ctrlKey||ev.metaKey)&&k.toLowerCase()==='a'){ev.preventDefault();sel=new Set(items.map(i=>i.id));render();return}
+  if((ev.ctrlKey||ev.metaKey)&&k.toLowerCase()==='d'){ev.preventDefault();dup();return}
+  if(k==='Escape'){if(pending){pending=null;setBar();render();return}if(dr){dr=null;updateMsg();render();return}if(drag){drag=null}sel.clear();render();return}
+  if(k==='Enter'){if(pending){$('bOk').click();return}if(tool==='line')finishLine(false);return}
+  if(k==='Backspace'&&tool==='line'&&dr&&dr.pts.length){dr.pts.pop();if(!dr.pts.length)dr=null;updateMsg();render();return}
+  if(k==='Delete'||k==='Backspace'){delSel();return}
+  const map={v:'select',l:'line',a:'arc',e:'ell',t:'trim',x:'extend',r:'trace'};
+  if(!ev.ctrlKey&&!ev.metaKey&&!ev.altKey&&map[k.toLowerCase()])setTool(map[k.toLowerCase()])});
+window.addEventListener('keyup',ev=>{if(ev.code==='Space')spaceDown=false});
+function delSel(){if(!sel.size)return;pushUndo();items=items.filter(i=>!sel.has(i.id));sel.clear();changed()}
+function dup(){const L=selItems();if(!L.length){msg('複写する図形を選択してね。');return}pushUndo();const d=24/view.s;const ids=[];
+  for(const s of L){const o=xfItem(s,p=>({x:p.x+d,y:p.y-d}),1,0);o.id=idc++;items.push(o);ids.push(o.id)}sel=new Set(ids);changed()}
+
+/* ---------- ボタン類 ---------- */
+document.querySelectorAll('#tools button').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
+$('bSave').onclick=saveDXF;
+$('fImg').onchange=e=>{if(e.target.files[0])loadImageFile(e.target.files[0]);e.target.value=''};
+$('fDxf').onchange=e=>{const f=e.target.files[0];if(f)f.text().then(loadDXFText);e.target.value=''};
+$('bgShow').onchange=e=>{bg.show=e.target.checked;render()};
+$('bgAlpha').oninput=e=>{bg.alpha=e.target.value/100;render()};
+$('nseg').oninput=e=>{$('nsegV').textContent=e.target.value;const L=selItems();if(L.length===1&&(L[0].type==='ell'||L[0].type==='arc')){if(!$('nseg')._u){pushUndo();$('nseg')._u=1;clearTimeout($('nseg')._t)}L[0].n=+e.target.value;clearTimeout($('nseg')._t);$('nseg')._t=setTimeout(()=>{$('nseg')._u=0},600);ver++;render()}};
+$('tolPx').oninput=e=>$('tolPxV').textContent=e.target.value;
+$('stubMax').oninput=e=>$('stubMaxV').textContent=e.target.value==='0'?'∞':e.target.value;
+$('bAutoTrim').onclick=startAutoTrim;$('bAutoJoin').onclick=autoJoin;
+$('bOpen').onclick=()=>{showOpen=!showOpen;$('bOpen').classList.toggle('on',showOpen);updateInfo();if(showOpen)msg(`未接続の端点は ${openEnds().length}か所です(赤丸)。`);render()};
+$('bOk').onclick=()=>{if(pending&&pending.type==='autotrim'){const p=pending;pending=null;applyAutoTrim(p)}};
+$('bNo').onclick=()=>{pending=null;setBar();render()};
+$('bOk2').onclick=()=>$('bOk').click();$('bNo2').onclick=()=>$('bNo').click();
+$('bDup').onclick=dup;$('bDel').onclick=delSel;$('bUndo').onclick=undo;$('bRedo').onclick=redo;$('bFit').onclick=fit;
+$('snap').onchange=e=>{snapOn=e.target.checked};
+$('fillOn').onchange=()=>render();
+for(const [id,fn] of [['tDelta',v=>v],['tR',v=>v],['tSpur',v=>v],['tEps',v=>(v/10).toFixed(1)],['tMin',v=>v],['tFit',v=>v]]){$(id).oninput=e=>{$(id+'V').textContent=fn(e.target.value);scheduleTrace()}}
+$('tOv').onchange=render;
+$('bTraceAll').onclick=traceAll;
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(!f)return;if(/\.dxf$/i.test(f.name))f.text().then(loadDXFText);else if(f.type.startsWith('image/'))loadImageFile(f)});
+document.addEventListener('paste',e=>{for(const it of e.clipboardData?.items||[])if(it.type.startsWith('image/')){loadImageFile(it.getAsFile());break}});
+window.addEventListener('resize',resize);
+new ResizeObserver(resize).observe(cv);
+
+/* ---------- テスト用 ---------- */
+window.CAD={
+  items:()=>items,sel:()=>sel,view,bg,
+  add:o=>{pushUndo();const r=addItem(o);changed();return r},
+  poly:(pts,closed)=>{pushUndo();const r=addItem(mkPoly(pts,closed));changed();return r},
+  ell:(cx,cy,rx,ry,rot,n)=>{pushUndo();const r=addItem({type:'ell',cx,cy,rx,ry,rot:rot||0,n:n||NSEG()});changed();return r},
+  arc:(p1,p2,p3)=>{pushUndo();const r=addItem({type:'arc',p1,p2,p3,n:NSEG()});changed();return r},
+  setBg,fit,undo,redo,toDXF,parseDXF,loadDXFText,geom,
+  trimAt:(id,p)=>{const it=items.find(i=>i.id===id);const P=trimPlan(it,p);if(!P)return false;applyTrim(it,P);return true},
+  extendAt:p=>{const e=findEnd(p,1e9);const t=e&&extendTarget(e);if(!t)return false;applyExtend(e,t);return true},
+  autoTrim:(maxLen)=>{const pl=planAutoTrim(maxLen||Infinity);if(!pl||pl.empty)return null;applyAutoTrim(pl);return{stubs:pl.stubs.length,polys:pl.polys.length,junctions:pl.junctions}},
+  planAutoTrim,autoJoin,openEnds,buildTrace,traceAll,trace:()=>trace,findShape,closedLoops,
+  setTool,render
+};
+resize();updateMsg();updateInfo();
+})();
+</script>
+</body>
+</html>
