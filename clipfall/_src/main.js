@@ -477,7 +477,6 @@ async function main() {
     if (!re) state.lockC = keep ? [(bbox.x0 + bbox.x1) / 2, (bbox.y0 + bbox.y1) / 2] : null;
     state.dxf = { chains: parsed.chains, insunits: parsed.insunits, bbox, diag, name, stat: parsed.stat, fromCad: !!keep };
     if (!re) { state.scaleMM = scale; state.tolDXF = diag * (keep ? 2e-3 : 1e-4); }
-    $('scale').value = fmt(scale);
     $('tol').value = fmt(state.tolDXF);
     $('fname').textContent = name;
     openStep(2);
@@ -819,12 +818,13 @@ async function main() {
     sun.intensity = parseFloat($('inten').value);
   }
   for (const id of ['az', 'el', 'inten']) $(id).addEventListener('input', updateLight);
-  const longestDXF = () => { const b = state.dxf.bbox; return Math.max(b.x1 - b.x0, b.y1 - b.y0, 1e-9); };
+  const widthDXF = () => { const b = state.dxf.bbox; const w = b.x1 - b.x0; return w > 1e-9 ? w : Math.max(b.y1 - b.y0, 1e-9); };
   const syncSize = () => {
     if (!state.dxf) return;
-    const cm = (longestDXF() * state.scaleMM) / 10;
-    $('sizeLbl').textContent = cm.toFixed(1) + ' cm';
-    $('scale').value = fmt(state.scaleMM);
+    const b = state.dxf.bbox;
+    const cm = (widthDXF() * state.scaleMM) / 10, hcm = ((b.y1 - b.y0) * state.scaleMM) / 10;
+    if (document.activeElement !== $('widthcm')) $('widthcm').value = Number(cm.toFixed(2));
+    $('sizeLbl').textContent = `縦 ${hcm.toFixed(1)} cm`;
     $('sizecm').max = Math.max(120, Math.ceil(cm * 2)); $('sizecm').value = cm;
   };
   window.__sync = syncSize;
@@ -834,10 +834,10 @@ async function main() {
     return true;
   };
   const rebuildKeep = () => { buildFrame(true); for (const c of all) c.body.wakeUp(); syncSize(); };
-  $('scale').addEventListener('input', () => { const v = parseFloat($('scale').value); if (v > 0 && state.dxf && adjust()) { state.scaleMM = v; rebuildKeep(); } });
+  $('widthcm').addEventListener('change', () => { const v = parseFloat($('widthcm').value); if (!(v > 0) || !state.dxf) { syncSize(); return; } if (adjust()) { state.scaleMM = (v * 10) / widthDXF(); rebuildKeep(); } });
   $('sizecm').addEventListener('input', () => {
     if (!state.dxf || !adjust()) return;
-    state.scaleMM = (parseFloat($('sizecm').value) * 10) / longestDXF();
+    state.scaleMM = (parseFloat($('sizecm').value) * 10) / widthDXF();
     rebuildKeep();
   });
   $('tol').addEventListener('change', () => { const v = parseFloat($('tol').value); if (v >= 0 && state.dxf && adjust()) { state.tolDXF = v; rebuildKeep(); } });
