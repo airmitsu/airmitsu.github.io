@@ -85,13 +85,19 @@ async function main() {
     ];
   };
   const geoCache = {};
-  // ---------- 投入物の種類: kinds/*.js が ClipFall.kinds に登録したものを読み込む ----------
+  // ---------- アイテムの種類: kinds/*.js が ClipFall.kinds に登録したものを読み込む ----------
   const KINDS = {};
   const kctx = { THREE, RAPIER, mergeGeometries, util: { lathe, screwProfile, makeBolt, boltCols } };
   for (const k of (window.ClipFall && window.ClipFall.kinds) || []) {
-    try { KINDS[k.id] = k.make(kctx); } catch (e) { console.error('投入物の読み込み失敗: ' + k.id, e); }
+    try { KINDS[k.id] = k.make(kctx); } catch (e) { console.error('アイテムの読み込み失敗: ' + k.id, e); }
   }
-  if (!Object.keys(KINDS).length) { $('msg').textContent = '投入物(kinds/)が読み込まれていません。'; $('msg').style.display = 'block'; }
+  if (!Object.keys(KINDS).length) { $('msg').textContent = 'アイテム(kinds/)が読み込まれていません。'; $('msg').style.display = 'block'; }
+  const itemSize = () => (KINDS[state.kind] ? KINDS[state.kind].rad * 2 : 3.5); // アイテムの長さ(cm)の目安
+  const RSTEPS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+  const spreadCm = () => parseFloat($('spread').value) * itemSize();
+  const removeRadiusCm = () => RSTEPS[(parseInt($('rradius').value) || 3) - 1] * itemSize();
+  const LIFT_SPEEDS = [0.4, 0.7, 1.0, 1.5, 2.5, 4, 7];
+  const liftSpeed = () => LIFT_SPEEDS[(parseInt($('liftspeed').value) || 4) - 1];
   const geoOf = (kind, q) => (geoCache[kind + q] = geoCache[kind + q] || KINDS[kind].geo(q));
 
 
@@ -104,7 +110,7 @@ async function main() {
     return ins;
   }
   const LID_T = 0.3;
-  const lidMat = new THREE.MeshStandardMaterial({ color: 0xd8d0c0, roughness: 0.7, metalness: 0 });
+  const lidMat = new THREE.MeshStandardMaterial({ color: 0x9bb7d4, roughness: 0.7, metalness: 0 });
   function toast(t) {
     const el = $('toast');
     el.textContent = t; el.style.opacity = 1;
@@ -346,7 +352,7 @@ async function main() {
       m.visible = l.visible = v > 0.001;
     }
   }
-  const areaMat = new THREE.MeshBasicMaterial({ color: 0xdcebd4, toneMapped: false, side: THREE.DoubleSide });
+  const areaMat = new THREE.MeshBasicMaterial({ color: 0xe8d9b5, toneMapped: false, side: THREE.DoubleSide });
   const holeTex = new THREE.CanvasTexture(document.createElement('canvas'));
   holeTex.wrapS = holeTex.wrapT = THREE.RepeatWrapping;
   holeTex.repeat.set(0.4, 0.4);
@@ -441,7 +447,7 @@ async function main() {
     const outer = loopsCm.filter((l, i) => depth[i] === 0).flat();
     $('info').textContent = `壁で囲まれたエリア ${cut.length}か所(くりぬく ${nCut} / 残す ${nIsl}) 約${(Math.max(...outer.map((p) => p[0]), 0) * 2).toFixed(1)}×${(Math.max(...outer.map((p) => p[1]), 0) * 2).toFixed(1)} cm / 閉じていない線 ${open.length}`;
     $('warn').textContent = open.length ? `閉じていない線が${open.length}本あります。「つなぎ許容」を大きくすると閉じるかもしれません。` : (loops.length ? '' : '閉じた輪郭が見つかりません。');
-    $('liftBtn').textContent = '枠と底板をそっと外す';
+    $('liftBtn').textContent = '枠と容器の底板をそっと外す';
     $('liftBtn').disabled = false;
   }
 
@@ -523,7 +529,7 @@ async function main() {
   function throwStep(px, py, Rov) {
     const g = pointerGround(false, px, py);
     if (!g) return false;
-    const R = Rov || parseFloat($('spread').value);
+    const R = Rov || spreadCm();
     for (let a = 0; a < 8; a++) {
       const ang = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R;
       const sx = g.x + Math.cos(ang) * r, sz = g.z + Math.sin(ang) * r;
@@ -539,30 +545,6 @@ async function main() {
       return spawnClip(sx, sy, sz);
     }
     return false;
-  }
-  // 一括投入: くりぬき範囲に、まとめて降らせる
-  const recent = [];
-  function bulkStep(budget) {
-    const f = state.frame, B = state.bulk;
-    if (!f || !B || f.gone) { state.bulk = null; return; }
-    for (let k = 0; k < budget && B.left > 0; k++) {
-      let ok = false;
-      for (let a = 0; a < 30 && !ok; a++) {
-        const sx = B.x0 + Math.random() * (B.x1 - B.x0), sz = B.z0 + Math.random() * (B.z1 - B.z0);
-        if (!inArea(sx, sz)) continue;
-        const sy = pileTop(sx, sz) + 2.7 + (a % 6) * 0.4 + Math.random() * 0.3;
-        let bad = false;
-        for (const r of recent) { const dx = r[0] - sx, dy = r[1] - sy, dz = r[2] - sz; if (dx * dx + dy * dy + dz * dz < 5.3) { bad = true; break; } }
-        if (bad) continue;
-        if (!spawnClip(sx, sy, sz)) { B.left = 0; break; }
-        recent.push([sx, sy, sz]); if (recent.length > 40) recent.shift();
-        ok = true;
-      }
-      B.left--;
-      if (!ok && B.left <= 0) break;
-    }
-    if (B.left <= 0) { state.bulk = null; toast('一括投入が終わりました。'); }
-    $('bulkBtn').textContent = state.bulk ? `投入中… 残り${state.bulk.left}` : 'くりぬき範囲に一括投入';
   }
   // 枠の高さまで一瞬で埋める: 層ごとに並べて落とし、画面に出さずに物理を先に進めて落ち着かせる
   function settleNow(maxMs) {
@@ -632,7 +614,7 @@ async function main() {
     filling = false;
     toast(`枠の高さまで埋めました(${all.length}個・${round}回で・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
   }
-  $('fillBtn').addEventListener('click', () => { if (state.precise) { toast('精密表示の間は操作できません。'); return; } setTimeout(fillInstant, 40); });
+  $('fillBtn').addEventListener('click', () => { if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } setTimeout(fillInstant, 40); });
   // 精密表示(確認用): 細かい形に切り替えて見るだけ。操作と物理は止める
   // ---- 回転・移動・ズーム中は簡略表示 + 物理を止める ----
   let orbitT = 0;
@@ -646,12 +628,13 @@ async function main() {
   controls.addEventListener('start', () => { clearTimeout(orbitT); if (!state.orbit) lightView(true); });
   controls.addEventListener('end', () => { clearTimeout(orbitT); orbitT = setTimeout(() => lightView(false), 250); });
 
+  $('preciseBtn').addEventListener('click', () => { const c = $('preciseOn'); c.checked = !c.checked; c.dispatchEvent(new Event('change')); $('preciseBtn').classList.toggle('on', c.checked); });
   let modeBefore = 'throw';
   $('preciseOn').addEventListener('change', () => {
     const on = $('preciseOn').checked;
     state.precise = on;
     for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, on ? 'hi' : 'lo');
-    if (on) { modeBefore = state.mode; state.bulk = null; if (state.frame) state.frame.lifting = false; setMode('camera'); toast('精密表示です。見るだけで、置く・消す・外す操作はできません。'); }
+    if (on) { modeBefore = state.mode; state.bulk = null; if (state.frame) state.frame.lifting = false; setMode('camera'); toast('印刷チェックです。見るだけで、置く・消す・外す操作はできません。'); }
     else { setMode(modeBefore === 'camera' ? 'throw' : modeBefore); state.dirtyAll = true; }
   });
   function wakeNear(x, y, z) {
@@ -660,7 +643,7 @@ async function main() {
   function removeStep(budget) {
     setRay(state.ptr.x, state.ptr.y);
     const o = ray.ray.origin, dr = ray.ray.direction;
-    const Rr = parseFloat($('rradius').value);
+    const Rr = removeRadiusCm();
     const cand = [];
     for (const c of all) {
       const vx = c.x - o.x, vy = c.y - o.y, vz = c.z - o.z;
@@ -695,7 +678,7 @@ async function main() {
     state.cut[best] = state.mode === 'lid';
     buildFrame(true);
     for (const c of all) c.body.wakeUp();
-    lidMsg(state.cut[best] ? 'くりぬきました(クリップが残る場所)。' : '埋めました(底板が残り、枠といっしょに持ち上がります)。');
+    lidMsg(state.cut[best] ? 'くりぬきました(アイテムが残る場所)。' : '埋めました(容器の底板が残り、枠といっしょに持ち上がります)。');
   }
   $('lidColor').addEventListener('input', () => lidMat.color.set($('lidColor').value));
   $('contain').addEventListener('change', () => { const f = state.frame; if (f && !f.gone) makeWalls(f); });
@@ -730,18 +713,17 @@ async function main() {
     h.addEventListener('pointerup', () => { drag = false; });
     w.querySelector('.fwmin').addEventListener('click', () => w.classList.toggle('min'));
   });
-  $('openOps').addEventListener('click', () => { $('fwOps').style.display = 'block'; document.querySelector('[data-fw=fwOps]').classList.add('on'); });
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('pointerdown', (e) => {
     state.ptr.x = e.clientX; state.ptr.y = e.clientY; state.ptr.inside = true;
-    if (state.precise && e.button === 0 && ['throw', 'remove', 'lid', 'fill'].includes(state.mode)) { toast('精密表示の間は操作できません。'); return; }
+    if (state.precise && e.button === 0 && ['throw', 'remove', 'lid', 'fill'].includes(state.mode)) { toast('印刷チェックの間は操作できません。'); return; }
     if ((state.mode === 'lid' || state.mode === 'fill') && e.button === 0) { holeDown(e); return; }
     if ((state.mode === 'throw' || state.mode === 'remove') && e.button === 0) {
       if (state.mode === 'throw') {
         // タップ1回で、指定した数だけ投入する(押し続けない)
         const n = Math.max(1, Math.min(300, parseInt($('tapN').value) || 1));
-        state.taps.push({ left: n, tries: n * 10, x: e.clientX, y: e.clientY, R: Math.max(parseFloat($('spread').value), 1.1 * Math.sqrt(n)) });
+        state.taps.push({ left: n, tries: n * 10, x: e.clientX, y: e.clientY, R: Math.max(spreadCm(), 1.1 * Math.sqrt(n)) });
       } else {
         state.holding = true;
         canvas.setPointerCapture(e.pointerId);
@@ -765,7 +747,7 @@ async function main() {
     controls.screenSpacePanning = true;
     canvas.style.cursor = cam || pan ? 'grab' : 'crosshair';
   }
-  for (const b of document.querySelectorAll('[data-mode]')) b.addEventListener('click', () => { if (state.precise && !['pan', 'camera'].includes(b.dataset.mode)) { toast('精密表示の間は操作できません。'); return; } setMode(b.dataset.mode); });
+  for (const b of document.querySelectorAll('[data-mode]')) b.addEventListener('click', () => { if (state.precise && !['pan', 'camera'].includes(b.dataset.mode)) { toast('印刷チェックの間は操作できません。'); return; } setMode(b.dataset.mode); });
   setMode('throw');
 
   // カーソルリング
@@ -794,7 +776,7 @@ async function main() {
       pc.className = 'pc'; pc.textContent = Math.round((Math.max(0, e.ratio) / total) * 100) + '%';
       rt.addEventListener('input', () => { e.ratio = Math.max(0, parseFloat(rt.value) || 0); rebuildBag(); const t = entries.reduce((s, x) => s + x.ratio, 0) || 1; document.querySelectorAll('.pc').forEach((el, i) => { el.textContent = Math.round((entries[i].ratio / t) * 100) + '%'; }); });
       const del = document.createElement('button');
-      del.textContent = '×'; del.className = 'x'; del.title = 'この色を削除(その色のクリップも消えます)';
+      del.textContent = '×'; del.className = 'x'; del.title = 'この色を削除(その色のアイテムも消えます)';
       del.addEventListener('click', () => removeEntry(e));
       row.append(col, document.createTextNode('比'), rt, pc, del);
       box.append(row);
@@ -851,17 +833,6 @@ async function main() {
   });
   $('wallOp').addEventListener('input', applyWallOpacity);
   $('clear').addEventListener('click', clearClips);
-  $('bulkBtn').addEventListener('click', () => {
-    if (state.precise) { toast('精密表示の間は操作できません。'); return; }
-    const f = state.frame;
-    if (state.bulk) { state.bulk = null; $('bulkBtn').textContent = 'くりぬき範囲に一括投入'; return; }
-    if (!f || f.gone || f.carried) { toast('いまは投入できません。'); return; }
-    const n = Math.max(1, Math.min(MAX_CLIPS, parseInt($('bulkN').value) || 0));
-    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
-    f.loops.forEach((l, i) => { if (f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
-    if (!f.cut.some((c) => c)) { toast('くりぬきのエリアがありません。'); return; }
-    state.bulk = { left: n, x0, x1, z0, z1 };
-  });
   $('restoreBtn').addEventListener('click', () => {
     if (!state.snap) return;
     const snap = state.snap;
@@ -873,12 +844,12 @@ async function main() {
     toast('外す前の状態に戻しました。');
   });
   $('liftBtn').addEventListener('click', () => {
-    if (state.precise) { toast('精密表示の間は操作できません。'); return; }
+    if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
     if (!f || f.gone) return;
     if (!f.lifting && !f.carried) { state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; }); $('restoreBtn').disabled = false; f.carried = true; for (const c of all) c.carried = !inArea(c.x, c.z); }
     f.lifting = !f.lifting;
-    $('liftBtn').textContent = f.lifting ? '一時停止' : '枠と底板をそっと外す';
+    $('liftBtn').textContent = f.lifting ? '一時停止' : '枠と容器の底板をそっと外す';
   });
   $('sample').addEventListener('click', () => loadDXFText(sampleDXF(), 'サンプル(丸角の枠+円の島)'));
   $('file').addEventListener('change', async (e) => {
@@ -894,7 +865,7 @@ async function main() {
     const f = e.dataTransfer.files[0];
     if (f) loadDXFText(new TextDecoder().decode(await f.arrayBuffer()), f.name);
   });
-  $('toggle').addEventListener('click', () => $('panel').classList.toggle('closed'));
+  $('toggle').addEventListener('click', () => { $('panel').classList.toggle('closed'); $('toggle').classList.toggle('on', !$('panel').classList.contains('closed')); });
 
   // ---- 色分け・表示 ----
   const paintArea = () => areaMat.color.set($('areaColor').value);
@@ -924,8 +895,15 @@ async function main() {
     camera.position.set(0, top ? d : d * 0.85, top ? 0.001 : d * 0.7);
     controls.update();
   };
-  $('vOblique').addEventListener('click', () => homeView(false));
-  $('vTop').addEventListener('click', () => homeView(true));
+  const viewFrom = (vx, vz) => { // カメラを置く側(東=+x, 北=-z)。0,0 は真上。斜めは俯角60度
+    const R = state.R || 15;
+    const d = Math.max(R * 2.6, 36) * (40 / camera.fov);
+    controls.target.set(0, 0, 0);
+    if (!vx && !vz) camera.position.set(0, d, 0.001);
+    else { const L = Math.hypot(vx, vz); camera.position.set((vx / L) * d * 0.5, d * 0.866, (vz / L) * d * 0.5); }
+    controls.update();
+  };
+  for (const b of document.querySelectorAll('.camgrid button')) b.addEventListener('click', () => { const [x, z] = b.dataset.v.split(',').map(Number); viewFrom(x, z); });
   $('fov').addEventListener('input', () => {
     const nf = parseFloat($('fov').value);
     const dist = camera.position.distanceTo(controls.target);
@@ -1017,7 +995,7 @@ async function main() {
   function stepPhysics() {
     const f = state.frame;
     if (f && f.lifting && !f.gone) {
-      const sp = parseFloat($('liftspeed').value);
+      const sp = liftSpeed();
       f.lift += sp * PHYS_DT;
       f.body.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
       if (f.lift > (parseFloat($('wallh').value) || state.wallH || 6) * 1.5) {
@@ -1029,9 +1007,9 @@ async function main() {
         f.group.visible = f.holeGroup.visible = f.plateGroup.visible = false;
         f.lifting = false;
         for (const c of all) c.body.wakeUp();
-        $('liftBtn').textContent = '枠と底板は外れました';
+        $('liftBtn').textContent = '枠と容器の底板は外れました';
         $('liftBtn').disabled = true;
-        toast(`枠と底板を外しました${stray.length ? '(底板の上のクリップ ' + stray.length + '個はいっしょに取り除きました)' : ''}。`);
+        toast(`枠と容器の底板を外しました${stray.length ? '(容器の底板の上のアイテム ' + stray.length + '個はいっしょに取り除きました)' : ''}。`);
       }
     }
     world.step();
@@ -1050,7 +1028,6 @@ async function main() {
       if (f.group.visible) { f.group.position.y = f.lift; f.holeGroup.position.y = f.lift; f.plateGroup.position.y = f.lift; }
     }
 
-    if (state.bulk) bulkStep(10);
 
     // 投入(タップ分を少しずつ)・除去(押している間)
     if (state.taps.length) {
@@ -1088,7 +1065,7 @@ async function main() {
     if ((state.mode === 'throw' || state.mode === 'remove') && state.ptr.inside) {
       const g = pointerGround(true);
       if (g) {
-        const rad = state.mode === 'throw' ? parseFloat($('spread').value) : parseFloat($('rradius').value);
+        const rad = state.mode === 'throw' ? spreadCm() : removeRadiusCm();
         ring.visible = true;
         ring.position.set(g.x, g.y + 0.05, g.z);
         ring.scale.setScalar(Math.max(rad, 0.2));
@@ -1101,7 +1078,7 @@ async function main() {
     renderer.render(scene, camera);
     fpsN++; fpsT += dt;
     if (fpsT > 0.5) {
-      $('stat').textContent = `クリップ ${all.length} 個 / ${(fpsN / fpsT).toFixed(0)} fps`;
+      $('stat').textContent = `アイテム ${all.length} 個 / ${(fpsN / fpsT).toFixed(0)} fps`;
       fpsN = 0; fpsT = 0;
     }
   }
@@ -1134,7 +1111,7 @@ async function main() {
     if (f.body) { world.removeRigidBody(f.body); f.body = null; }
     f.gone = true; f.lifting = false;
     f.group.visible = f.holeGroup.visible = f.plateGroup.visible = false;
-    $('liftBtn').textContent = '枠と底板は外れました'; $('liftBtn').disabled = true;
+    $('liftBtn').textContent = '枠と容器の底板は外れました'; $('liftBtn').disabled = true;
   }
   function applySnapshot(s) {
     if (!s || s.v !== 1) { toast('保存データの形式が違います。'); return false; }
@@ -1154,7 +1131,7 @@ async function main() {
     }
     for (const q of s.clips || []) restoreClip({ e: q[0], k: q[1], p: { x: q[2], y: q[3], z: q[4] }, r: { x: q[5], y: q[6], z: q[7], w: q[8] } });
     const f = state.frame;
-    state.snap = null; $('restoreBtn').disabled = true; $('liftBtn').disabled = false; $('liftBtn').textContent = '枠と底板をそっと外す';
+    state.snap = null; $('restoreBtn').disabled = true; $('liftBtn').disabled = false; $('liftBtn').textContent = '枠と容器の底板をそっと外す';
     if (f && s.gone) markGone(f);
     for (const c of all) c.body.wakeUp();
     state.dirtyAll = true;
@@ -1255,6 +1232,14 @@ async function main() {
     };
     requestAnimationFrame(tick);
   })();
+
+  const updLabels = () => {
+    $('spreadLbl').textContent = '最大' + parseFloat($('spread').value) + '個分';
+    $('rradLbl').textContent = '長さの' + RSTEPS[(parseInt($('rradius').value) || 3) - 1] + '倍';
+    $('liftLbl').textContent = $('liftspeed').value + '/7';
+  };
+  for (const id of ['spread', 'rradius', 'liftspeed']) $(id).addEventListener('input', updLabels);
+  updLabels();
 
   // テスト用
   window.__pcLoad = (t, n, keep) => { loadDXFText(t, n, keep); };
