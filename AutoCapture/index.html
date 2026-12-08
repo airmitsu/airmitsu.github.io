@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>本の自動撮影 v0.7</title>
+<title>本の自動撮影 v0.8</title>
 <meta name="theme-color" content="#1c1c1e">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -49,16 +49,17 @@ small{color:#aaa}
 <button id="bSet" class="g">設定</button>
 </div>
 <div id="mSet" class="modal"><div class="pan">
-<div class="row"><b>設定 v0.7</b><button class="cl g">閉じる</button></div>
+<div class="row"><b>設定 v0.8</b><button class="cl g">閉じる</button></div>
 <div id="meter"><i id="mf"></i><i id="mkB"></i><i id="mkS"></i></div>
 <small>緑=いまの動き / 赤線=動き検知 / 黄線=静止の幅 (現在 <span id="dv">-</span>)</small>
-<label><input type="checkbox" id="cDet" checked> ページ外形を自動検出して湾曲を補正</label>
+<label><input type="checkbox" id="cDet"> ページ外形を自動検出して湾曲を補正</label>
 <label><input type="checkbox" id="cRaw"> 元画像も保存(撮影ごと)</label>
 <label>検出失敗時の縦横比 <select id="ratio"><option value="1.414">A4見開き(420×297)</option><option value="1.4">A5見開き(296×210)</option><option value="1.5">文庫見開き(約3:2)</option><option value="0.707">片面A4縦</option></select></label>
 <label>動き検知 <input type="range" id="tBig" min="2" max="20" value="6"> <span id="vBig"></span></label>
 <label>静止とみなす幅 <input type="range" id="tStill" min="0.3" max="5" step="0.1" value="1.5"> <span id="vStill"></span></label>
 <label>静止の継続(ms) <input type="range" id="tHold" min="400" max="3000" step="100" value="1000"> <span id="vHold"></span></label>
 <label><input type="checkbox" id="cFlat" checked> 影・明暗ムラを均す</label>
+<div class="row" style="margin:6px 0"><button id="bBg" class="g">背景を登録</button><small id="bgSt">未登録(本をどけた台を撮る)</small></div>
 <label><span style="background:#48484a;padding:8px 12px;border-radius:8px;display:inline-block">画像で試す<input type="file" id="fFile" accept="image/*" style="display:none"></span></label>
 </div></div>
 <div id="mGal" class="modal"><div class="pan">
@@ -69,7 +70,7 @@ small{color:#aaa}
 <script>
 const $=id=>document.getElementById(id);
 const video=$('v'),setup=$('setup'),st=$('st');
-let mode='none',img=null,auto=false,corners=null,pages=[],busy=false;
+let det_mode='',bgRef=null,mode='none',img=null,auto=false,corners=null,pages=[],busy=false;
 try{corners=JSON.parse(localStorage.getItem('bk_corners')||'null')}catch(e){}
 for(const k of ['Big','Still','Hold']){const e=$('t'+k),o=$('v'+k);const f=()=>{o.textContent=e.value;try{localStorage.setItem('bk_'+k,e.value)}catch(_){}};try{const s=localStorage.getItem('bk_'+k);if(s)e.value=s}catch(_){};e.oninput=f;f()}
 try{const r=localStorage.getItem('bk_ratio');if(r)$('ratio').value=r}catch(_){}
@@ -146,7 +147,7 @@ function smoothCurve(X,Y){
  const bx=[],by=[];[...bins.keys()].sort((a,b)=>a-b).forEach(k=>{const v=bins.get(k).sort((a,b)=>a-b);bx.push(k*bw);by.push(v[v.length>>1])});
  return x=>{if(x<=bx[0])return by[0];if(x>=bx[bx.length-1])return by[by.length-1];let lo=0,hi=bx.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(bx[m]<=x)lo=m;else hi=m}const f=(x-bx[lo])/(bx[hi]-bx[lo]);return by[lo]+(by[hi]-by[lo])*f};
 }
-function detectPage(sd,sw,sh,poly){
+function detectPage(sd,sw,sh,poly,cv){
  const s=4,w=Math.round(sw/s),h=Math.round(sh/s);
  const pc=document.createElement('canvas');pc.width=w;pc.height=h;const px=pc.getContext('2d');px.fillStyle='#fff';px.beginPath();poly.forEach((p,i)=>i?px.lineTo(p[0]/s,p[1]/s):px.moveTo(p[0]/s,p[1]/s));px.fill();
  const ins=px.getImageData(0,0,w,h).data,g=new Uint8Array(w*h),hist=new Float64Array(256);let cnt=0;
@@ -154,14 +155,23 @@ function detectPage(sd,sw,sh,poly){
  if(cnt<w*h*0.05)return null;
  let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];let wB=0,sB=0,best=0,thr=128;
  for(let t=0;t<256;t++){wB+=hist[t];if(!wB)continue;const wF=cnt-wB;if(!wF)break;sB+=t*hist[t];const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF);if(v>best){best=v;thr=t}}
- const m=new Uint8Array(w*h);for(let i=0;i<w*h;i++)m[i]=(ins[i*4]>128&&g[i]>thr)?1:0;
+ const m=new Uint8Array(w*h);
+ let useBg=false;
+ if(bgRef&&bgRef.width===w&&bgRef.height===h&&cv){
+  const tc=document.createElement('canvas');tc.width=w;tc.height=h;const tx=tc.getContext('2d');tx.drawImage(cv,0,0,w,h);
+  const cur=tx.getImageData(0,0,w,h).data,ref=bgRef.getContext('2d').getImageData(0,0,w,h).data;
+  for(let i=0;i<w*h;i++){const d=Math.max(Math.abs(cur[i*4]-ref[i*4]),Math.abs(cur[i*4+1]-ref[i*4+1]),Math.abs(cur[i*4+2]-ref[i*4+2]));m[i]=(ins[i*4]>128&&d>32)?1:0}
+  useBg=true;
+ }
+ if(!useBg)for(let i=0;i<w*h;i++)m[i]=(ins[i*4]>128&&g[i]>thr)?1:0;
+ det_mode=useBg?'背景差分':'明るさ';
  const I=new Int32Array((w+1)*(h+1));for(let y=0;y<h;y++){let r=0;for(let x=0;x<w;x++){r+=m[y*w+x];I[(y+1)*(w+1)+x+1]=I[y*(w+1)+x+1]+r}}
  const R=6,m2=new Uint8Array(w*h);
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const x0=Math.max(0,x-R),x1=Math.min(w,x+R+1),y0=Math.max(0,y-R),y1=Math.min(h,y+R+1);const d=I[y1*(w+1)+x1]-I[y0*(w+1)+x1]-I[y1*(w+1)+x0]+I[y0*(w+1)+x0];m2[y*w+x]=d>(x1-x0)*(y1-y0)*0.4?1:0}
  const xsv=[],tv=[],bv=[];
- for(let x=0;x<w;x++){let bs=0,be=-1,rs=-1;for(let y=0;y<=h;y++){const on=y<h&&m2[y*w+x];if(on){if(rs<0)rs=y}else if(rs>=0){if(y-rs>be-bs+1&&y-rs>0){bs=rs;be=y-1}rs=-1}}
-  if(be-bs+1>=h*0.25){xsv.push(x);tv.push(bs);bv.push(be)}}
- if(xsv.length<w*0.2)return null;
+ for(let x=0;x<w;x++){let first=-1,last=-1,rs=-1;for(let y=0;y<=h;y++){const on=y<h&&m2[y*w+x];if(on){if(rs<0)rs=y}else if(rs>=0){if(y-rs>=5){if(first<0)first=rs;last=y-1}rs=-1}}
+  if(first>=0&&last-first+1>=h*0.25){xsv.push(x);tv.push(first);bv.push(last)}}
+ if(xsv.length<w*0.5)return null;
  const x0=xsv[0],x1=xsv[xsv.length-1],sc0=x=>(x-(x0+x1)/2)/((x1-x0)/2||1),nx=xsv.map(sc0);
  const T0=robustFit(nx,tv,6),B0=robustFit(nx,bv,6);
  const lum=(x,y)=>{let a=0;for(let i=0;i<6;i++){const j=(y*sw+x+i)*4;a+=sd[j]*.3+sd[j+1]*.59+sd[j+2]*.11}return a/6};
@@ -175,6 +185,11 @@ function detectPage(sd,sw,sh,poly){
  }
  if(X.length<20||X2.length<20)return null;
  const T=smoothCurve(X,TY),B=smoothCurve(X2,BY);
+ let hmin=1e9,hmax=0,dT=0,dB=0;
+ const tA=T(-1),tB=T(1),bA=B(-1),bB=B(1);
+ for(let i=0;i<=100;i++){const n=-1+i/50,t=T(n),b=B(n),h=b-t;hmin=Math.min(hmin,h);hmax=Math.max(hmax,h);dT=Math.max(dT,Math.abs(t-(tA+(tB-tA)*(n+1)/2)));dB=Math.max(dB,Math.abs(b-(bA+(bB-bA)*(n+1)/2)))}
+ const hm=(hmin+hmax)/2;
+ if(hmin<sh*0.1||hmax/hmin>1.45||Math.max(dT,dB)>0.18*hm||(fx1-fx0)/hm<0.4||(fx1-fx0)/hm>3.2)return null;
  return {x0:fx0,x1:fx1,T,B,sc:fsc};
 }
 function dewarp(sd,sw,sh,det){
@@ -182,7 +197,9 @@ function dewarp(sd,sw,sh,det){
  for(let i=0;i<=N;i++){const x=x0+(x1-x0)*i/N;xs[i]=x;Tt[i]=T(sc(x))*s;Bt[i]=B(sc(x))*s}
  let hs=0;for(let i=0;i<=N;i++)hs+=Bt[i]-Tt[i];hs/=N+1;
  for(let i=1;i<=N;i++){const dx=xs[i]-xs[i-1];S[i]=S[i-1]+(Math.hypot(dx,Tt[i]-Tt[i-1])+Math.hypot(dx,Bt[i]-Bt[i-1]))/2}
- const L=S[N],W=2400,H=Math.max(200,Math.round(W*hs/L)),o=document.createElement('canvas');o.width=W;o.height=H;
+ const L=S[N];let ok=0;for(let i=0;i<=N;i++)if(Bt[i]-Tt[i]>10)ok++;
+ if(ok<N*0.95||hs<sh*0.15||L/hs<0.5||L/hs>3.5)return null;
+ const W=2400,H=Math.max(200,Math.round(W*hs/L)),o=document.createElement('canvas');o.width=W;o.height=H;
  const ox=o.getContext('2d'),od=ox.createImageData(W,H),D=od.data,cx=new Float64Array(W),cT=new Float64Array(W),cB=new Float64Array(W);
  let k=0;for(let u=0;u<W;u++){const t=u/(W-1)*L;while(k<N-1&&S[k+1]<t)k++;const f=(t-S[k])/((S[k+1]-S[k])||1);cx[u]=xs[k]+(xs[k+1]-xs[k])*f;cT[u]=Tt[k]+(Tt[k+1]-Tt[k])*f;cB[u]=Bt[k]+(Bt[k+1]-Bt[k])*f}
  for(let y=0;y<H;y++){const v=y/(H-1);for(let x=0;x<W;x++){
@@ -197,7 +214,7 @@ async function processItem(it){
  const sd=c.getContext('2d').getImageData(0,0,sw,sh).data,k=sw/cr.w;
  const q=cr.p.map(p=>[p[0]*k,p[1]*k]);
  let o=null,how='枠';
- if(it.det){try{const det=detectPage(sd,sw,sh,q);if(det){o=dewarp(sd,sw,sh,det);how='自動'}}catch(e){o=null}}
+ if(it.det){try{const det=detectPage(sd,sw,sh,q,c);if(det){o=dewarp(sd,sw,sh,det);if(o)how='自動'}}catch(e){o=null}}
  if(!o){
   const W=2400,H=Math.round(W/ratio);
   const m=homography(W,H,q);o=document.createElement('canvas');o.width=W;o.height=H;
@@ -231,7 +248,7 @@ function flatten(o){
  sc.putImageData(id,0,0);sc.filter='blur(2px)';sc.drawImage(sm,0,0);sc.filter='none';
  const bg=document.createElement('canvas');bg.width=W;bg.height=H;const bx=bg.getContext('2d');bx.imageSmoothingQuality='high';bx.drawImage(sm,0,0,W,H);
  const ox=o.getContext('2d'),a=ox.getImageData(0,0,W,H),b=bx.getImageData(0,0,W,H),A=a.data,B=b.data;
- for(let i=0;i<A.length;i+=4)for(let c=0;c<3;c++){let v=A[i+c]*255/Math.max(B[i+c],40);v=Math.min(255,v);A[i+c]=255*Math.pow(v/255,1.4)}
+ for(let i=0;i<A.length;i+=4)for(let c=0;c<3;c++){let v=A[i+c]*255/Math.max(B[i+c],150);v=Math.min(255,v);A[i+c]=255*Math.pow(v/255,1.4)}
  ox.putImageData(a,0,0);
 }
 function renderGal(){
@@ -295,6 +312,13 @@ function drawOv(){
 setInterval(drawOv,400);
 
 $('bRaw').onclick=async()=>{for(let i=0;i<pages.length;i++){if(!pages[i].raw)continue;const a=document.createElement('a');a.href=URL.createObjectURL(pages[i].raw);a.download='raw_'+String(i+1).padStart(3,'0')+'.jpg';document.body.appendChild(a);a.click();a.remove();await new Promise(r=>setTimeout(r,400))}};
+function bgLoad(){try{const u=localStorage.getItem('bk_bg');if(!u)return;const i=new Image();i.onload=()=>{const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;c.getContext('2d').drawImage(i,0,0);bgRef=c;$('bgSt').textContent='登録済み '+c.width+'×'+c.height};i.src=u}catch(_){}}
+$('bBg').onclick=()=>{
+ if(mode==='none'){$('bgSt').textContent='先にカメラを開始';return}
+ const [sw,sh]=srcSize(),w=Math.round(sw/4),h=Math.round(sh/4),c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(srcEl(),0,0,w,h);
+ bgRef=c;$('bgSt').textContent='登録しました '+w+'×'+h;try{localStorage.setItem('bk_bg',c.toDataURL('image/jpeg',0.85))}catch(e){$('bgSt').textContent+='(保存失敗)'}
+};
+bgLoad();
 function closeAll(){$('mSet').style.display=$('mGal').style.display='none'}
 $('bSet').onclick=()=>{closeAll();$('mSet').style.display='flex'};
 $('bList').onclick=()=>{closeAll();$('mGal').style.display='flex'};
