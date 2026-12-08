@@ -67,14 +67,14 @@ $('bStart').onclick=async()=>{
  }catch(e){st.textContent='カメラを開けません: '+e.message+'(HTTPSで開いているか確認)'}
 };
 $('fFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const i=new Image();i.onload=()=>{img=i;mode='img';enable();showSetup();st.textContent='画像モード。4隅をタップ'};i.src=URL.createObjectURL(f)};
-let pts=[];
+let pts=[],snap=null;
 function showSetup(){
- const [w,h]=srcSize();setup.width=w;setup.height=h;setup.getContext('2d').drawImage(srcEl(),0,0,w,h);
+ const [w,h]=srcSize();setup.width=w;setup.height=h;snap=document.createElement('canvas');snap.width=w;snap.height=h;snap.getContext('2d').drawImage(srcEl(),0,0,w,h);
  video.style.display='none';setup.style.display='block';pts=[];drawSetup();
- st.textContent='左上→右上→右下→左下の順にタップ(本の見開きの外周)';
+ st.textContent='左上→右上→右下→左下の順にタップ(本の見開きの外周)';setup.scrollIntoView({block:'nearest'});
 }
 function drawSetup(){
- const c=setup.getContext('2d'),[w,h]=srcSize();c.drawImage(srcEl(),0,0,w,h);
+ const c=setup.getContext('2d'),[w,h]=srcSize();c.drawImage(snap,0,0,w,h);
  c.lineWidth=Math.max(3,w/400);c.strokeStyle='#ff3b30';c.fillStyle='#ff3b30';
  c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));if(pts.length==4)c.closePath();c.stroke();
  pts.forEach((p,i)=>{c.beginPath();c.arc(p[0],p[1],w/160,0,7);c.fill()});
