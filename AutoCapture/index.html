@@ -1,18 +1,19 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>本の自動撮影 v0.3</title>
+<title>本の自動撮影 v0.4</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.5 sans-serif;background:#1c1c1e;color:#eee}
 header{padding:8px 12px;background:#2c2c2e;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 button,select{font-size:15px;padding:8px 12px;border-radius:8px;border:0;background:#0a84ff;color:#fff}
 button.g{background:#48484a}button.r{background:#d70015}button:disabled{opacity:.4}
-#stage{position:relative;max-width:900px;margin:auto}
-video,#setup{width:100%;display:block;background:#000}
+#stage{position:relative;width:fit-content;max-width:100%;margin:auto}
+video,#setup{max-width:100%;max-height:calc(100dvh - 150px);width:auto;height:auto;display:block;background:#000}
+#ov{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 #setup{display:none;touch-action:none}
 #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
-#st{padding:8px 12px;font-size:17px;font-weight:bold}
+#st{position:sticky;top:0;z-index:5;background:#1c1c1e;padding:8px 12px;font-size:17px;font-weight:bold}
 #panel{padding:4px 12px}
 label{display:block;margin:4px 0}input[type=range]{width:60%;vertical-align:middle}
 #gal{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px}
@@ -23,7 +24,7 @@ label{display:block;margin:4px 0}input[type=range]{width:60%;vertical-align:midd
 small{color:#aaa}
 </style></head><body>
 <header>
-<span style="font-size:12px;color:#aaa">v0.3 (2026-12-08 13:05)</span>
+<span style="font-size:12px;color:#aaa">v0.4 (2026-12-08 13:15)</span>
 <button id="bStart">カメラ開始</button>
 <button id="bCorner" class="g" disabled>① 枠(4隅)を設定</button>
 <button id="bUndo" class="g" style="display:none">1点戻す</button>
@@ -32,12 +33,13 @@ small{color:#aaa}
 <label style="margin:0" class="g">
 <input type="file" id="fFile" accept="image/*" style="display:none"><span style="background:#48484a;padding:8px 12px;border-radius:8px;display:inline-block">画像で試す</span></label>
 </header>
+<div id="st">待機中</div>
 <div id="stage">
 <video id="v" playsinline muted></video>
 <canvas id="setup"></canvas>
+<canvas id="ov"></canvas>
 <div id="flash"></div>
 </div>
-<div id="st">待機中</div>
 <div id="panel">
 <label>見開きの縦横比
 <select id="ratio"><option value="1.414">A4見開き(420×297)</option><option value="1.4">A5見開き(296×210)</option><option value="1.5">文庫見開き(約3:2)</option><option value="0.707">片面A4縦</option></select></label>
@@ -187,4 +189,12 @@ setInterval(()=>{
   armed=false;last=g;capture().then(()=>{st.textContent='撮影 '+pages.length+'枚。次をめくってください'});
  }
 },100);
+
+function drawOv(){
+ const o=$('ov');if(mode!=='video'||!corners||setup.style.display==='block'){o.getContext('2d').clearRect(0,0,o.width,o.height);return}
+ const w=video.videoWidth,h=video.videoHeight;if(!w)return;if(o.width!==w){o.width=w;o.height=h}
+ const c=o.getContext('2d'),k=w/corners.w;c.clearRect(0,0,w,h);c.lineWidth=Math.max(3,w/400);c.strokeStyle='#30d158';c.beginPath();
+ corners.p.forEach((p,i)=>i?c.lineTo(p[0]*k,p[1]*k):c.moveTo(p[0]*k,p[1]*k));c.closePath();c.stroke();
+}
+setInterval(drawOv,400);
 </script></body></html>
