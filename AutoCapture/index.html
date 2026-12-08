@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>本の自動撮影 v0.6</title>
+<title>本の自動撮影 v0.7</title>
 <meta name="theme-color" content="#1c1c1e">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -49,10 +49,12 @@ small{color:#aaa}
 <button id="bSet" class="g">設定</button>
 </div>
 <div id="mSet" class="modal"><div class="pan">
-<div class="row"><b>設定 v0.6</b><button class="cl g">閉じる</button></div>
+<div class="row"><b>設定 v0.7</b><button class="cl g">閉じる</button></div>
 <div id="meter"><i id="mf"></i><i id="mkB"></i><i id="mkS"></i></div>
 <small>緑=いまの動き / 赤線=動き検知 / 黄線=静止の幅 (現在 <span id="dv">-</span>)</small>
-<label>見開きの縦横比 <select id="ratio"><option value="1.414">A4見開き(420×297)</option><option value="1.4">A5見開き(296×210)</option><option value="1.5">文庫見開き(約3:2)</option><option value="0.707">片面A4縦</option></select></label>
+<label><input type="checkbox" id="cDet" checked> ページ外形を自動検出して湾曲を補正</label>
+<label><input type="checkbox" id="cRaw"> 元画像も保存(撮影ごと)</label>
+<label>検出失敗時の縦横比 <select id="ratio"><option value="1.414">A4見開き(420×297)</option><option value="1.4">A5見開き(296×210)</option><option value="1.5">文庫見開き(約3:2)</option><option value="0.707">片面A4縦</option></select></label>
 <label>動き検知 <input type="range" id="tBig" min="2" max="20" value="6"> <span id="vBig"></span></label>
 <label>静止とみなす幅 <input type="range" id="tStill" min="0.3" max="5" step="0.1" value="1.5"> <span id="vStill"></span></label>
 <label>静止の継続(ms) <input type="range" id="tHold" min="400" max="3000" step="100" value="1000"> <span id="vHold"></span></label>
@@ -61,7 +63,7 @@ small{color:#aaa}
 </div></div>
 <div id="mGal" class="modal"><div class="pan">
 <div class="row"><b>撮影一覧 <span id="cnt">0枚</span></b><button class="cl g">閉じる</button></div>
-<div class="row" style="margin-top:8px"><button id="bPdf" class="g" disabled>PDFを保存</button><button id="bClear" class="r" disabled>全削除</button></div>
+<div class="row" style="margin-top:8px"><button id="bPdf" class="g" disabled>PDFを保存</button><button id="bRaw" class="g" disabled>元画像を保存</button><button id="bClear" class="r" disabled>全削除</button></div>
 <div id="gal"></div>
 </div></div>
 <script>
@@ -115,7 +117,7 @@ function capture(){
  c.getContext('2d').drawImage(srcEl(),0,0,sw,sh);
  $('flash').style.opacity=.8;setTimeout(()=>$('flash').style.opacity=0,120);
  try{navigator.vibrate(60)}catch(_){}
- queue.push({c,sw,sh,corners,ratio:parseFloat($('ratio').value),flat:$('cFlat').checked});
+ queue.push({c,sw,sh,corners,ratio:parseFloat($('ratio').value),flat:$('cFlat').checked,det:$('cDet').checked,raw:$('cRaw').checked});
  st.textContent='撮影 → 処理待ち '+queue.length;pump();
 }
 async function pump(){
@@ -126,25 +128,94 @@ async function pump(){
  }
  working=false;if(auto)st.textContent='撮影 '+pages.length+'枚。次をめくってください';
 }
+function lsq(xs,ys,deg){
+ const n=deg+1,A=Array.from({length:n},()=>Array(n).fill(0)),b=Array(n).fill(0);
+ for(let i=0;i<xs.length;i++){const p=[1];for(let j=1;j<n;j++)p[j]=p[j-1]*xs[i];for(let r=0;r<n;r++){b[r]+=p[r]*ys[i];for(let c=0;c<n;c++)A[r][c]+=p[r]*p[c]}}
+ for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}
+ const x=Array(n);for(let i=n-1;i>=0;i--){let t=b[i];for(let c=i+1;c<n;c++)t-=A[i][c]*x[c];x[i]=t/A[i][i]}return x}
+const pev=(co,x)=>{let r=0;for(let i=co.length-1;i>=0;i--)r=r*x+co[i];return r};
+function robustFit(xs,ys,deg){
+ let X=xs,Y=ys,co=lsq(X,Y,deg);
+ for(let k=0;k<3;k++){const res=X.map((x,i)=>Math.abs(Y[i]-pev(co,x))),srt=[...res].sort((p,q)=>p-q),mad=Math.max(1,srt[srt.length>>1]),lim=Math.max(3*mad,2);
+  const nx=[],ny=[];X.forEach((x,i)=>{if(res[i]<=lim){nx.push(x);ny.push(Y[i])}});if(nx.length<deg*3)break;X=nx;Y=ny;co=lsq(X,Y,deg)}
+ return co}
+function smoothCurve(X,Y){
+ const co=robustFit(X,Y,14),res=X.map((x,i)=>Math.abs(Y[i]-pev(co,x))),srt=[...res].sort((p,q)=>p-q),lim=Math.max(5,4*srt[srt.length>>1]);
+ const bw=0.015,bins=new Map();
+ X.forEach((x,i)=>{if(res[i]<=lim){const k=Math.round(x/bw);if(!bins.has(k))bins.set(k,[]);bins.get(k).push(Y[i])}});
+ const bx=[],by=[];[...bins.keys()].sort((a,b)=>a-b).forEach(k=>{const v=bins.get(k).sort((a,b)=>a-b);bx.push(k*bw);by.push(v[v.length>>1])});
+ return x=>{if(x<=bx[0])return by[0];if(x>=bx[bx.length-1])return by[by.length-1];let lo=0,hi=bx.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(bx[m]<=x)lo=m;else hi=m}const f=(x-bx[lo])/(bx[hi]-bx[lo]);return by[lo]+(by[hi]-by[lo])*f};
+}
+function detectPage(sd,sw,sh,poly){
+ const s=4,w=Math.round(sw/s),h=Math.round(sh/s);
+ const pc=document.createElement('canvas');pc.width=w;pc.height=h;const px=pc.getContext('2d');px.fillStyle='#fff';px.beginPath();poly.forEach((p,i)=>i?px.lineTo(p[0]/s,p[1]/s):px.moveTo(p[0]/s,p[1]/s));px.fill();
+ const ins=px.getImageData(0,0,w,h).data,g=new Uint8Array(w*h),hist=new Float64Array(256);let cnt=0;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,j=((y*s)*sw+x*s)*4;g[i]=(sd[j]*.3+sd[j+1]*.59+sd[j+2]*.11)|0;if(ins[i*4]>128){hist[g[i]]++;cnt++}}
+ if(cnt<w*h*0.05)return null;
+ let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];let wB=0,sB=0,best=0,thr=128;
+ for(let t=0;t<256;t++){wB+=hist[t];if(!wB)continue;const wF=cnt-wB;if(!wF)break;sB+=t*hist[t];const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF);if(v>best){best=v;thr=t}}
+ const m=new Uint8Array(w*h);for(let i=0;i<w*h;i++)m[i]=(ins[i*4]>128&&g[i]>thr)?1:0;
+ const I=new Int32Array((w+1)*(h+1));for(let y=0;y<h;y++){let r=0;for(let x=0;x<w;x++){r+=m[y*w+x];I[(y+1)*(w+1)+x+1]=I[y*(w+1)+x+1]+r}}
+ const R=6,m2=new Uint8Array(w*h);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const x0=Math.max(0,x-R),x1=Math.min(w,x+R+1),y0=Math.max(0,y-R),y1=Math.min(h,y+R+1);const d=I[y1*(w+1)+x1]-I[y0*(w+1)+x1]-I[y1*(w+1)+x0]+I[y0*(w+1)+x0];m2[y*w+x]=d>(x1-x0)*(y1-y0)*0.4?1:0}
+ const xsv=[],tv=[],bv=[];
+ for(let x=0;x<w;x++){let bs=0,be=-1,rs=-1;for(let y=0;y<=h;y++){const on=y<h&&m2[y*w+x];if(on){if(rs<0)rs=y}else if(rs>=0){if(y-rs>be-bs+1&&y-rs>0){bs=rs;be=y-1}rs=-1}}
+  if(be-bs+1>=h*0.25){xsv.push(x);tv.push(bs);bv.push(be)}}
+ if(xsv.length<w*0.2)return null;
+ const x0=xsv[0],x1=xsv[xsv.length-1],sc0=x=>(x-(x0+x1)/2)/((x1-x0)/2||1),nx=xsv.map(sc0);
+ const T0=robustFit(nx,tv,6),B0=robustFit(nx,bv,6);
+ const lum=(x,y)=>{let a=0;for(let i=0;i<6;i++){const j=(y*sw+x+i)*4;a+=sd[j]*.3+sd[j+1]*.59+sd[j+2]*.11}return a/6};
+ const fx0=x0*s,fx1=(x1+1)*s,fm=(fx0+fx1)/2,fh=(fx1-fx0)/2,fsc=x=>(x-fm)/fh,X=[],TY=[],BY=[],X2=[];
+ for(let x=Math.ceil(fx0);x<fx1-6;x+=6){
+  const n=sc0(x/s),yt=Math.round(pev(T0,n)*s),yb=Math.round(pev(B0,n)*s),r=s*6;
+  let bt=null,bb=null;
+  for(let y=Math.max(1,yt-r);y<=Math.min(sh-2,yt+r);y++)if(lum(x,y-1)<thr&&lum(x,y)>=thr&&(bt===null||Math.abs(y-yt)<Math.abs(bt-yt)))bt=y;
+  for(let y=Math.max(1,yb-r);y<=Math.min(sh-3,yb+r);y++)if(lum(x,y)>=thr&&lum(x,y+1)<thr&&(bb===null||Math.abs(y-yb)<Math.abs(bb-yb)))bb=y;
+  if(bt!==null){X.push(fsc(x));TY.push(bt)}if(bb!==null){X2.push(fsc(x));BY.push(bb)}
+ }
+ if(X.length<20||X2.length<20)return null;
+ const T=smoothCurve(X,TY),B=smoothCurve(X2,BY);
+ return {x0:fx0,x1:fx1,T,B,sc:fsc};
+}
+function dewarp(sd,sw,sh,det){
+ const s=1,{x0,x1,T,B,sc}=det,N=3000,xs=new Float64Array(N+1),Tt=new Float64Array(N+1),Bt=new Float64Array(N+1),S=new Float64Array(N+1);
+ for(let i=0;i<=N;i++){const x=x0+(x1-x0)*i/N;xs[i]=x;Tt[i]=T(sc(x))*s;Bt[i]=B(sc(x))*s}
+ let hs=0;for(let i=0;i<=N;i++)hs+=Bt[i]-Tt[i];hs/=N+1;
+ for(let i=1;i<=N;i++){const dx=xs[i]-xs[i-1];S[i]=S[i-1]+(Math.hypot(dx,Tt[i]-Tt[i-1])+Math.hypot(dx,Bt[i]-Bt[i-1]))/2}
+ const L=S[N],W=2400,H=Math.max(200,Math.round(W*hs/L)),o=document.createElement('canvas');o.width=W;o.height=H;
+ const ox=o.getContext('2d'),od=ox.createImageData(W,H),D=od.data,cx=new Float64Array(W),cT=new Float64Array(W),cB=new Float64Array(W);
+ let k=0;for(let u=0;u<W;u++){const t=u/(W-1)*L;while(k<N-1&&S[k+1]<t)k++;const f=(t-S[k])/((S[k+1]-S[k])||1);cx[u]=xs[k]+(xs[k+1]-xs[k])*f;cT[u]=Tt[k]+(Tt[k+1]-Tt[k])*f;cB[u]=Bt[k]+(Bt[k+1]-Bt[k])*f}
+ for(let y=0;y<H;y++){const v=y/(H-1);for(let x=0;x<W;x++){
+  const u=cx[x],vv=cT[x]+(cB[x]-cT[x])*v,i=(y*W+x)*4;
+  if(u<0||vv<0||u>=sw-1||vv>=sh-1){D[i]=D[i+1]=D[i+2]=255;D[i+3]=255;continue}
+  const x0i=u|0,y0i=vv|0,fx=u-x0i,fy=vv-y0i,a=(y0i*sw+x0i)*4,bb=a+sw*4;
+  for(let ch=0;ch<3;ch++)D[i+ch]=(sd[a+ch]*(1-fx)+sd[a+4+ch]*fx)*(1-fy)+(sd[bb+ch]*(1-fx)+sd[bb+4+ch]*fx)*fy;
+  D[i+3]=255}}
+ ox.putImageData(od,0,0);return o}
 async function processItem(it){
  const {c,sw,sh,corners:cr,ratio}=it;
  const sd=c.getContext('2d').getImageData(0,0,sw,sh).data,k=sw/cr.w;
  const q=cr.p.map(p=>[p[0]*k,p[1]*k]);
- const W=2400,H=Math.round(W/ratio);
- const m=homography(W,H,q),o=document.createElement('canvas');o.width=W;o.height=H;
- const ox=o.getContext('2d'),od=ox.createImageData(W,H),D=od.data;
- for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-  const z=m[6]*x+m[7]*y+1,u=(m[0]*x+m[1]*y+m[2])/z,v=(m[3]*x+m[4]*y+m[5])/z;
-  const i=(y*W+x)*4;
-  if(u<0||v<0||u>=sw-1||v>=sh-1){D[i]=D[i+1]=D[i+2]=255;D[i+3]=255;continue}
-  const x0=u|0,y0=v|0,fx=u-x0,fy=v-y0,a=(y0*sw+x0)*4,bb=a+sw*4;
-  for(let ch=0;ch<3;ch++)D[i+ch]=(sd[a+ch]*(1-fx)+sd[a+4+ch]*fx)*(1-fy)+(sd[bb+ch]*(1-fx)+sd[bb+4+ch]*fx)*fy;
-  D[i+3]=255;
+ let o=null,how='枠';
+ if(it.det){try{const det=detectPage(sd,sw,sh,q);if(det){o=dewarp(sd,sw,sh,det);how='自動'}}catch(e){o=null}}
+ if(!o){
+  const W=2400,H=Math.round(W/ratio);
+  const m=homography(W,H,q);o=document.createElement('canvas');o.width=W;o.height=H;
+  const ox=o.getContext('2d'),od=ox.createImageData(W,H),D=od.data;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+   const z=m[6]*x+m[7]*y+1,u=(m[0]*x+m[1]*y+m[2])/z,v=(m[3]*x+m[4]*y+m[5])/z;
+   const i=(y*W+x)*4;
+   if(u<0||v<0||u>=sw-1||v>=sh-1){D[i]=D[i+1]=D[i+2]=255;D[i+3]=255;continue}
+   const x0=u|0,y0=v|0,fx=u-x0,fy=v-y0,a=(y0*sw+x0)*4,bb=a+sw*4;
+   for(let ch=0;ch<3;ch++)D[i+ch]=(sd[a+ch]*(1-fx)+sd[a+4+ch]*fx)*(1-fy)+(sd[bb+ch]*(1-fx)+sd[bb+4+ch]*fx)*fy;
+   D[i+3]=255;
+  }
+  ox.putImageData(od,0,0);
  }
- ox.putImageData(od,0,0);
  if(it.flat)flatten(o);
  const blob=await new Promise(r=>o.toBlob(r,'image/jpeg',0.9));
- pages.push({blob,url:URL.createObjectURL(blob),w:W,h:H});renderGal();
+ const raw=it.raw?await new Promise(r=>c.toBlob(r,'image/jpeg',0.92)):null;
+ pages.push({blob,raw,how,url:URL.createObjectURL(blob),w:o.width,h:o.height});renderGal();
 }
 function flatten(o){
  const W=o.width,H=o.height,s=12,w=Math.round(W/s),h=Math.round(H/s);
@@ -165,8 +236,8 @@ function flatten(o){
 }
 function renderGal(){
  const g=$('gal');g.innerHTML='';
- pages.forEach((p,i)=>{const d=document.createElement('div');d.className='th';d.innerHTML='<img src="'+p.url+'"><b>'+(i+1)+'</b>';const x=document.createElement('button');x.textContent='×';x.onclick=()=>{URL.revokeObjectURL(p.url);pages.splice(i,1);renderGal()};d.appendChild(x);g.appendChild(d)});
- $('cnt').textContent=pages.length+'枚';$('bList').textContent='一覧 '+pages.length;$('bPdf').disabled=$('bClear').disabled=!pages.length;
+ pages.forEach((p,i)=>{const d=document.createElement('div');d.className='th';d.innerHTML='<img src="'+p.url+'"><b>'+(i+1)+(p.how==='自動'?'':' 枠')+'</b>';const x=document.createElement('button');x.textContent='×';x.onclick=()=>{URL.revokeObjectURL(p.url);pages.splice(i,1);renderGal()};d.appendChild(x);g.appendChild(d)});
+ $('cnt').textContent=pages.length+'枚';$('bList').textContent='一覧 '+pages.length;$('bPdf').disabled=$('bClear').disabled=!pages.length;$('bRaw').disabled=!pages.some(p=>p.raw);
 }
 $('bClear').onclick=()=>{if(confirm('全部消しますか?')){pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];renderGal()}};
 $('bShot').onclick=capture;
@@ -223,6 +294,7 @@ function drawOv(){
 }
 setInterval(drawOv,400);
 
+$('bRaw').onclick=async()=>{for(let i=0;i<pages.length;i++){if(!pages[i].raw)continue;const a=document.createElement('a');a.href=URL.createObjectURL(pages[i].raw);a.download='raw_'+String(i+1).padStart(3,'0')+'.jpg';document.body.appendChild(a);a.click();a.remove();await new Promise(r=>setTimeout(r,400))}};
 function closeAll(){$('mSet').style.display=$('mGal').style.display='none'}
 $('bSet').onclick=()=>{closeAll();$('mSet').style.display='flex'};
 $('bList').onclick=()=>{closeAll();$('mGal').style.display='flex'};
