@@ -87,7 +87,19 @@ async function main() {
   const geoCache = {};
   // ---------- アイテムの種類: kinds/*.js が ClipFall.kinds に登録したものを読み込む ----------
   const KINDS = {};
-  const kctx = { THREE, RAPIER, mergeGeometries, util: { lathe, screwProfile, makeBolt, boltCols } };
+  // 形の部品geoを「この色で固定」にする(色の指定で変わらない部分用)。mergeGeometriesで合わせる前に使う
+  const fixColor = (g, hex) => {
+    const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3), f = new Float32Array(n).fill(1);
+    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+    g.setAttribute('fixc', new THREE.BufferAttribute(a, 3)); g.setAttribute('fixf', new THREE.BufferAttribute(f, 1));
+    return g;
+  };
+  const withFree = (g) => { // 色が変わる部品geoに「固定なし」を入れる
+    const n = g.attributes.position.count;
+    g.setAttribute('fixc', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('fixf', new THREE.BufferAttribute(new Float32Array(n), 1));
+    return g;
+  };
+  const kctx = { THREE, RAPIER, mergeGeometries, util: { lathe, screwProfile, makeBolt, boltCols, fixColor, withFree } };
   for (const k of (window.ClipFall && window.ClipFall.kinds) || []) {
     try { KINDS[k.id] = k.make(kctx); } catch (e) { console.error('アイテムの読み込み失敗: ' + k.id, e); }
   }
@@ -98,7 +110,14 @@ async function main() {
   const removeRadiusCm = () => RSTEPS[(parseInt($('rradius').value) || 3) - 1] * itemSize();
   const LIFT_SPEEDS = [0.4, 0.7, 1.0, 1.5, 2.5, 4, 7];
   const liftSpeed = () => LIFT_SPEEDS[(parseInt($('liftspeed').value) || 4) - 1];
-  const geoOf = (kind, q) => (geoCache[kind + q] = geoCache[kind + q] || KINDS[kind].geo(q));
+  const geoOf = (kind, q) => {
+    if (!geoCache[kind + q]) {
+      const g = KINDS[kind].geo(q), n = g.attributes.position.count;
+      if (!g.attributes.fixf) { g.setAttribute('fixc', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('fixf', new THREE.BufferAttribute(new Float32Array(n), 1)); }
+      geoCache[kind + q] = g;
+    }
+    return geoCache[kind + q];
+  };
 
 
   function pipPts(pts, x, z) {
@@ -144,7 +163,17 @@ async function main() {
   let entrySeq = 0;
 
   function makeMat(hex) {
-    return new THREE.MeshPhysicalMaterial({ color: hex, metalness: 0.55, roughness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.1 });
+    const mat = new THREE.MeshPhysicalMaterial({ color: hex, metalness: 0.55, roughness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.1 });
+    // 形の一部だけ色を固定する(fixc=固定する色、fixf=1なら固定)。kinds側は util.fixColor で指定する
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec3 fixc; attribute float fixf; varying vec3 vFixC; varying float vFixF;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFixC = fixc; vFixF = fixf;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vFixC; varying float vFixF;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vFixC, vFixF);');
+    };
+    return mat;
   }
   function applyGloss() {
     const g = state.gloss;

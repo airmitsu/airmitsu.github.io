@@ -107,7 +107,13 @@ DXFで描いた形の枠に、アイテム(ゼムクリップ・ネジ・ボル�
 ネジやボルトのような形は、`ctx.util` の `makeBolt` / `boltCols` で作れる。見本は `kinds/screw.js` と `kinds/bolt.js`。
 
 `make(ctx)` に渡される `ctx` は次のとおり。
-`{ THREE, RAPIER, mergeGeometries, util }`(`util` は `lathe, screwProfile, makeBolt, boltCols`)。
+`{ THREE, RAPIER, mergeGeometries, util }`(`util` は `lathe, screwProfile, makeBolt, boltCols, fixColor, withFree`)。
+
+### 色が変わらない部分を持つアイテム
+- 色の指定で変わる部分と、変わらない部分を分けたいときは、形を部品ごとに作る。
+- 変わる部分は `util.withFree(geo)`、変わらない部分は `util.fixColor(geo, 0x色)` を通してから `mergeGeometries` で1つにまとめる。
+- 見本は `kinds/daikon.js`(白い根は色が変わる。青首と葉っぱは固定)。
+- 何も通さない形(クリップ・ネジ・ボルト)は、全体が色の指定で変わる。
 
 ## 7. ファイル構成
 
