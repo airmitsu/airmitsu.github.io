@@ -284,6 +284,7 @@ async function main() {
     if (!f) return;
     if (f.body) world.removeRigidBody(f.body);
     if (f.pbody) world.removeRigidBody(f.pbody);
+    if (f.shake) { world.removeRigidBody(f.shake.blade); scene.remove(f.shake.mesh); }
     for (const g of [f.group, f.holeGroup, f.fills, f.plateGroup]) {
       scene.remove(g);
       g.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
@@ -913,7 +914,12 @@ async function main() {
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
     if (!f || f.gone || f.carried || f.lifting || f.shake) { toast(f && (f.gone || f.carried) ? '持ち上げ始めたあとは使えません。' : 'いまは使えません。'); return; }
-    f.shake = { t: 0, phase: 0, x: 0, y: 0, z: 0 };
+    const Sx = f.S, H = state.wallH, cy = H + 0.02 + 1.5;
+    const blade = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(-Sx - 1, cy, 0));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.4, 1.5, Sx).setFriction(0.2), blade);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.8, 3, Sx * 2), new THREE.MeshStandardMaterial({ color: 0xcfd6de, metalness: 0.6, roughness: 0.35 }));
+    mesh.position.set(-Sx - 1, cy, 0); scene.add(mesh);
+    f.shake = { t: 0, phase: 0, bx: -Sx - 1, cy, S: Sx, blade, mesh };
     makeWalls(f);
     $('shakeBtn').disabled = true;
     for (const c of all) c.body.wakeUp();
@@ -1091,26 +1097,24 @@ async function main() {
   // ---------- ループ ----------
   const m4 = new THREE.Matrix4(), vp = new THREE.Vector3(), vq = new THREE.Quaternion(), vs = new THREE.Vector3(1, 1, 1);
   let last = performance.now(), acc = 0, fpsT = 0, fpsN = 0;
-  // ふるいおとす: 枠と底板を上下左右に激しくゆらして、枠より高い分を落とす
+  // ふるいおとす: 枠の一番上の高さで、板を端から端まですべらせて、はみ出した分をすり切る
   function shakeStep(f) {
     const k = f.shake; k.t += PHYS_DT;
     if (k.phase === 0) {
-      const w = k.t, a = 1.4 * Math.min(1, w / 0.15);
-      k.x = a * Math.sin(w * 2 * Math.PI * 9); k.z = a * Math.sin(w * 2 * Math.PI * 11 + 1); k.y = 0.35 * a * (1 + Math.sin(w * 2 * Math.PI * 13));
-      if (w > 1.6) { k.phase = 1; k.t = 0; k.x = k.z = k.y = 0; }
-    } else if (k.t > 1.2) {
+      const u = Math.min(1, k.t / 1.8);
+      k.bx = -k.S - 1 + u * (2 * k.S + 2);
+      k.blade.setNextKinematicTranslation({ x: k.bx, y: k.cy, z: 0 });
+      if (u >= 1) { k.phase = 1; k.t = 0; }
+    } else if (k.t > 0.6) {
       const H = state.wallH, stray = all.filter((c) => { const p = c.body.translation(); return !inArea(p.x, p.z) || p.y > H; });
       for (const c of stray) removeClip(c);
+      world.removeRigidBody(k.blade); scene.remove(k.mesh); k.mesh.geometry.dispose(); k.mesh.material.dispose();
       f.shake = null; makeWalls(f);
-      if (f.body) f.body.setNextKinematicTranslation({ x: 0, y: 0, z: 0 });
-      if (f.pbody) f.pbody.setNextKinematicTranslation({ x: 0, y: 0, z: 0 });
       for (const c of all) c.body.wakeUp();
       $('shakeBtn').disabled = false;
-      toast(`ふるいおとしました(${stray.length}個)。`);
+      toast(`すり切りました(${stray.length}個)。`);
       return;
     }
-    if (f.body) f.body.setNextKinematicTranslation({ x: k.x, y: k.y, z: k.z });
-    if (f.pbody) f.pbody.setNextKinematicTranslation({ x: k.x, y: k.y, z: k.z });
     if (++state.liftTick % 8 === 0) for (const c of all) c.body.wakeUp();
   }
   const liftDoneText = (w, p) => (w && p ? '枠と容器の底板は外れました' : w ? '枠は外れました' : '容器の底板は外れました');
@@ -1154,8 +1158,7 @@ async function main() {
     if (acc > PHYS_DT) acc = 0;
     const f = state.frame;
     if (f) {
-      if (f.shake) { const k = f.shake; for (const g of [f.group, f.holeGroup, f.plateGroup]) g.position.set(k.x, k.y, k.z); }
-      else if (!f.lifting && !f.gone && f.group.position.x !== 0) for (const g of [f.group, f.holeGroup, f.plateGroup]) g.position.set(0, 0, 0);
+      if (f.shake) f.shake.mesh.position.x = f.shake.bx;
       if (f.liftW && f.group.visible) { f.group.position.y = f.lift; f.holeGroup.position.y = f.lift; }
       if (f.liftP && f.plateGroup.visible) f.plateGroup.position.y = f.lift;
     }
