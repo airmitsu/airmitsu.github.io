@@ -754,10 +754,141 @@ function resize(){const r=cv.getBoundingClientRect();dpr=window.devicePixelRatio
 function pathOf(pts,closed){ctx.beginPath();pts.forEach((p,i)=>{const q=S(p);if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y)});if(closed)ctx.closePath()}
 function sq(p,fill){const q=S(p);ctx.beginPath();ctx.rect(q.x-4,q.y-4,8,8);ctx.fillStyle=fill||'#fff';ctx.fill();ctx.strokeStyle='#2563eb';ctx.lineWidth=1.5;ctx.stroke()}
 /* ---------- 閉じた領域(塗りつぶし表示) ---------- */
+/* 面の抽出(シミュレーション側と同じ方式。T字の交わりや重なった図形でも領域を正しく塗る) */
+function faceLoopsC(chains, tol) {
+  const segs = [];
+  for (const c of chains) {
+    const p = c.pts, n = p.length;
+    for (let i = 0; i + 1 < n; i++) segs.push([p[i], p[i + 1]]);
+    if (c.closed && n > 2) segs.push([p[n - 1], p[0]]);
+  }
+  if (!segs.length) return { loops: [], open: [] };
+  tol = Math.max(tol, 1e-9);
+  // 粗い格子
+  let tl = 0;
+  for (const s of segs) tl += Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]);
+  const cs = Math.max((tl / segs.length) * 2, tol * 8, 1e-9);
+  const grid = new Map();
+  const big = [];
+  const key = (i, j) => i + ',' + j;
+  segs.forEach((s, idx) => {
+    const x0 = Math.floor((Math.min(s[0][0], s[1][0]) - tol) / cs), x1 = Math.floor((Math.max(s[0][0], s[1][0]) + tol) / cs);
+    const y0 = Math.floor((Math.min(s[0][1], s[1][1]) - tol) / cs), y1 = Math.floor((Math.max(s[0][1], s[1][1]) + tol) / cs);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 400) { big.push(idx); return; }
+    for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) { const k = key(i, j); let l = grid.get(k); if (!l) grid.set(k, (l = [])); l.push(idx); }
+  });
+  const cuts = segs.map(() => []);
+  const seen = new Set();
+  const N = segs.length;
+  const nearPt = (p, a, b) => { // 点pから線分abへの最近点
+    const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    let t = l2 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return { t, d: Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]) };
+  };
+  const test = (i, j) => {
+    if (i === j) return;
+    if (i > j) { const t = i; i = j; j = t; }
+    const k = i * N + j;
+    if (seen.has(k)) return;
+    seen.add(k);
+    const [a, b] = segs[i], [c, d] = segs[j];
+    // 交点
+    const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1];
+    const den = rx * sy - ry * sx;
+    if (Math.abs(den) > 1e-12 * (Math.hypot(rx, ry) * Math.hypot(sx, sy) || 1)) {
+      const wx = c[0] - a[0], wy = c[1] - a[1];
+      const t = (wx * sy - wy * sx) / den, u = (wx * ry - wy * rx) / den;
+      const e = tol / (Math.hypot(rx, ry) || 1), e2 = tol / (Math.hypot(sx, sy) || 1);
+      if (t > -e && t < 1 + e && u > -e2 && u < 1 + e2) {
+        cuts[i].push(Math.min(1, Math.max(0, t)));
+        cuts[j].push(Math.min(1, Math.max(0, u)));
+        return;
+      }
+    }
+    // 端点が相手の線のすぐそばにある(T字・平行ぎみ)
+    for (const [p, si, sj] of [[a, i, j], [b, i, j], [c, j, i], [d, j, i]]) {
+      const [q0, q1] = segs[sj];
+      const r = nearPt(p, q0, q1);
+      if (r.d <= tol && r.t > 0 && r.t < 1) cuts[sj].push(r.t);
+    }
+  };
+  for (const l of grid.values()) for (let x = 0; x < l.length; x++) for (let y = x + 1; y < l.length; y++) test(l[x], l[y]);
+  for (const i of big) for (let j = 0; j < N; j++) test(i, j);
+
+  // 節点(許容でまとめる)
+  const nodes = [], nh = new Map();
+  const nc = Math.max(tol * 2, 1e-12);
+  const nodeOf = (p) => {
+    const ci = Math.round(p[0] / nc), cj = Math.round(p[1] / nc);
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+      const l = nh.get((ci + di) + ',' + (cj + dj));
+      if (l) for (const n of l) if (Math.hypot(nodes[n][0] - p[0], nodes[n][1] - p[1]) <= tol) return n;
+    }
+    const id = nodes.length; nodes.push([p[0], p[1]]);
+    const k = ci + ',' + cj; let l = nh.get(k); if (!l) nh.set(k, (l = [])); l.push(id);
+    return id;
+  };
+  const edges = new Map();
+  const addEdge = (u, v) => { if (u === v) return; const k = u < v ? u + '-' + v : v + '-' + u; if (!edges.has(k)) edges.set(k, [Math.min(u, v), Math.max(u, v)]); };
+  segs.forEach((s, idx) => {
+    const ts = [0, ...cuts[idx].sort((x, y) => x - y), 1];
+    let prev = nodeOf(s[0]);
+    for (let i = 1; i < ts.length; i++) {
+      const t = ts[i];
+      const p = i === ts.length - 1 ? s[1] : [s[0][0] + (s[1][0] - s[0][0]) * t, s[0][1] + (s[1][1] - s[0][1]) * t];
+      const cur = nodeOf(p);
+      addEdge(prev, cur);
+      prev = cur;
+    }
+  });
+  const E = [...edges.values()];
+  const adj = nodes.map(() => new Set());
+  E.forEach(([u, v]) => { adj[u].add(v); adj[v].add(u); });
+  // 行き止まりの線を捨てる
+  const open = [];
+  const stack = [];
+  adj.forEach((s, n) => { if (s.size === 1) stack.push(n); });
+  while (stack.length) {
+    const n = stack.pop();
+    if (adj[n].size !== 1) continue;
+    const m = [...adj[n]][0];
+    open.push([nodes[n], nodes[m]]);
+    adj[n].delete(m); adj[m].delete(n);
+    if (adj[m].size === 1) stack.push(m);
+  }
+  // 各節点まわりを角度順に並べる
+  const nb = adj.map((s, n) => [...s].sort((a, b) => Math.atan2(nodes[a][1] - nodes[n][1], nodes[a][0] - nodes[n][0]) - Math.atan2(nodes[b][1] - nodes[n][1], nodes[b][0] - nodes[n][0])));
+  const used = new Set();
+  const loops = [];
+  for (let u = 0; u < nodes.length; u++) {
+    for (const v0 of nb[u]) {
+      if (used.has(u + '>' + v0)) continue;
+      const cyc = [];
+      let a = u, b = v0, guard = 0;
+      while (!used.has(a + '>' + b) && guard++ < 200000) {
+        used.add(a + '>' + b);
+        cyc.push(a);
+        const list = nb[b];
+        const i = list.indexOf(a);
+        const c = list[(i - 1 + list.length) % list.length];
+        a = b; b = c;
+      }
+      if (cyc.length < 3) continue;
+      let ar = 0;
+      for (let i = 0; i < cyc.length; i++) { const p = nodes[cyc[i]], q = nodes[cyc[(i + 1) % cyc.length]]; ar += p[0] * q[1] - q[0] * p[1]; }
+      if (ar > 1e-12) loops.push(cyc.map((n) => nodes[n]));
+    }
+  }
+  return { loops, open };
+}
 let loopCache=null,loopVer=-1;
 function closedLoops(force){
   if(!force&&loopCache&&loopVer===ver)return loopCache;
-  const tolN=Math.max(1e-9,worldDiag()*1e-6);const loops=[],open=[];
+  const tolN=Math.max(1e-9,worldDiag()*1e-6);const open=[];
+  let fl=null;try{fl=faceLoopsC(items.map(it=>{const g=geom(it);return{pts:g.pts.map(p=>[p.x,p.y]),closed:g.closed}}).filter(o=>o.pts.length>=2),Math.max(tolN,(+$('tolPx').value)/view.s))}catch(e){fl=null}
+  const loops=fl?fl.loops.map(l=>l.map(p=>({x:p[0],y:p[1]}))):[];
+  if(!fl){
   for(const it of items){const g=geom(it);if(g.pts.length<2)continue;if(g.closed){if(g.pts.length>=3)loops.push(g.pts)}else open.push(g.pts)}
   const nodes=[],hash=new Map(),cs=tolN*4;
   const nodeOf=p=>{const ci=Math.round(p.x/cs),cj=Math.round(p.y/cs);
@@ -776,6 +907,7 @@ function closedLoops(force){
       const q=info[nx.i];used.add(nx.i);const pp=nx.e===0?q.pts:q.pts.slice().reverse();
       for(let k=1;k<pp.length;k++)path.push(pp[k]);node=nx.e===0?q.b:q.a}
     if(ok&&path.length>=4){path.pop();loops.push(path)}});
+  }
   // 入れ子の深さで向きをそろえる(偶数=塗る、奇数=抜く)。交わっているだけの丸は、どちらも塗る(和集合)
   const bb=loops.map(pts=>{let x0=1e300,y0=1e300,x1=-1e300,y1=-1e300;for(const p of pts){x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y)}return{x0,y0,x1,y1}});
   const inside=(p,pts)=>{let c=false;for(let i=0,j=pts.length-1;i<pts.length;j=i++){const a=pts[i],b=pts[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)c=!c}return c};
