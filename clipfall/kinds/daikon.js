@@ -1,4 +1,4 @@
-/* 投入物: 大根の消しゴム(参考写真に合わせた形。青首なし)
+/* 投入物: 大根の消しゴム(参考写真に合わせた形。青首なし、根に横ジワの溝あり)
  * 白い根の部分は色が変わる。葉っぱ(上の緑の房)は色が変わらない(util.fixColor で固定)。
  * 軸はY。中心を原点に置く。単位はcm。長さ約3.6cm(ゼムクリップくらい)。 */
 (window.ClipFall = window.ClipFall || { kinds: [] }).kinds.push({
@@ -21,8 +21,37 @@
       });
       return u.fixColor(merge(parts), LEAF);
     }
+    // 溝: 根のまわりに浅い横ジワ(斜めに少し傾いた弧)を付ける。[中心の高さ, 中心の角度, 角度の広がり, 傾き]
+    var grooves = [[0.62, 0.4, 1.1, 0.12], [0.15, 2.6, 1.2, -0.1], [-0.3, 4.6, 1.1, 0.1], [-0.75, 1.3, 1.0, -0.12], [-1.15, 3.6, 0.9, 0.1], [0.3, 5.5, 0.9, 0.1]];
+    var G_DEPTH = 0.04;
+    function densify(pts, step) {
+      var out = [pts[0]];
+      for (var i = 1; i < pts.length; i++) {
+        var a = pts[i - 1], b = pts[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+        for (var k = 1; k <= n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+      }
+      return out;
+    }
+    function carve(g, sig) {
+      var pos = g.attributes.position, TAU = Math.PI * 2;
+      for (var i = 0; i < pos.count; i++) {
+        var x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), r = Math.hypot(x, z);
+        if (r < 1e-4) continue;
+        var th = Math.atan2(z, x), d = 0;
+        for (var k = 0; k < grooves.length; k++) {
+          var q = grooves[k], dth = th - q[1];
+          dth -= TAU * Math.round(dth / TAU);
+          var wy = (y - (q[0] + q[3] * dth)) / sig, wt = dth / q[2];
+          d += G_DEPTH * Math.exp(-wy * wy) * Math.exp(-wt * wt);
+        }
+        if (d > 0) { var f = (r - d) / r; pos.setXYZ(i, x * f, y, z * f); }
+      }
+      g.computeVertexNormals();
+      return g;
+    }
     function build(hi) {
-      return merge([u.withFree(u.lathe(rootPts, hi ? 40 : 12)), leaf(hi)]);
+      var root = hi ? carve(u.lathe(densify(rootPts, 0.04), 72), 0.04) : carve(u.lathe(densify(rootPts, 0.07), 30), 0.065);
+      return merge([u.withFree(root), leaf(hi)]);
     }
     // 当たり判定: 根(凸形)と、葉っぱ(上の小さな凸形)
     function ring(r, y, n) { var v = []; for (var i = 0; i < n; i++) { var a = (i / n) * Math.PI * 2; v.push(r * Math.cos(a), y, r * Math.sin(a)); } return v; }
