@@ -104,6 +104,7 @@ DXFで描いた形の枠に、アイテム(ゼムクリップ・ネジ・ボル�
 3. `kinds/index.js` の `files` に名前を1つ足す(並び順がメニューの順番)。
 
 `index.html` は書き換えない。形の中心を原点に置く。長さの単位はcm。
+大きさの目安は、ゼムクリップくらい(長さ約3.5cm)。`rad` は長さの半分にする。
 ネジやボルトのような形は、`ctx.util` の `makeBolt` / `boltCols` で作れる。見本は `kinds/screw.js` と `kinds/bolt.js`。
 
 `make(ctx)` に渡される `ctx` は次のとおり。
