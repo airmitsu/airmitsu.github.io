@@ -158,7 +158,8 @@ async function main() {
   state.kind = Object.keys(KINDS)[0];
   $('kindSel').innerHTML = Object.keys(KINDS).map((id) => `<option value="${id}">${KINDS[id].name}</option>`).join('');
   state.taps = [];
-  state.liftTick = 0; state.calm = 0;
+  state.liftTick = 0; state.calm = 0; state.act = performance.now(); state.frozen = false;
+  function touchAct() { state.act = performance.now(); state.frozen = false; } // 物理を動かし直す(操作のたびに呼ぶ)
   const ZERO = { x: 0, y: 0, z: 0 }, SLOW_V = 1.5, SLOW_W = 2.5;
   const entries = []; // 色
   const all = []; // 全クリップ
@@ -217,6 +218,7 @@ async function main() {
     return cd;
   }
   function addBody(entry, kind, pos, rot, sc) {
+    touchAct();
     const K = KINDS[kind];
     sc = sc > 0 ? sc : ksOf(kind);
     if (!K) return null;
@@ -279,6 +281,7 @@ async function main() {
     addBody(entry, q.k || 'clip', q.p, q.r, q.s);
   }
   function removeClip(c) {
+    touchAct();
     const arr = c.arr;
     const last = arr[arr.length - 1];
     arr[c.idx] = last; last.idx = c.idx; arr.pop();
@@ -354,6 +357,7 @@ async function main() {
   }
   // 壁の作り直し(クリップはそのまま。壁高の変更にも使う)
   function makeWalls(f) {
+    touchAct();
     const H = state.wallH, T = 0.3;
     const PH = $('contain').checked && !(f.shake) ? Math.max(H, 100) : H; // 当たり判定の高さ(見た目はH)
     if (f.body) while (f.body.numColliders() > 0) world.removeCollider(f.body.collider(0), true);
@@ -428,6 +432,7 @@ async function main() {
     holeTex.needsUpdate = true;
   }
   function buildFrame(keep) {
+    touchAct();
     disposeFrame();
     disposeFloor();
     if (!keep) clearClips();
@@ -930,6 +935,7 @@ async function main() {
     toast('外す前の状態に戻しました。');
   });
   $('shakeBtn').addEventListener('click', () => {
+    touchAct();
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
     if (!f || f.gone || f.carried || f.lifting || f.shake) { toast(f && (f.gone || f.carried) ? '持ち上げ始めたあとは使えません。' : 'いまは使えません。'); return; }
@@ -944,6 +950,7 @@ async function main() {
     for (const c of all) c.body.wakeUp();
   });
   $('liftBtn').addEventListener('click', () => {
+    touchAct();
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
     if (!f || f.gone || f.shake) return;
@@ -1139,6 +1146,7 @@ async function main() {
   }
   const liftDoneText = (w, p) => (w && p ? '枠と容器の底板は外れました' : w ? '枠は外れました' : '容器の底板は外れました');
   function finishLift(f, w, p) {
+    touchAct();
     if (w && f.body) { world.removeRigidBody(f.body); f.body = null; f.group.visible = f.holeGroup.visible = false; }
     if (p && f.pbody) { world.removeRigidBody(f.pbody); f.pbody = null; f.plateGroup.visible = false; }
     f.liftW = w; f.liftP = p; f.gone = true; f.lifting = false; f.full.visible = p;
@@ -1175,6 +1183,13 @@ async function main() {
     let n = 0;
     if (state.precise || state.orbit) acc = 0;
     const t0 = performance.now();
+    {
+      const fb = state.frame, idleMs = (parseFloat($('idleSec').value) || 0) * 1000;
+      if ((fb && (fb.lifting || fb.shake)) || state.taps.length > 0) touchAct();
+      const fr = idleMs > 0 && t0 - state.act > idleMs;
+      if (fr && !state.frozen) { for (const c of all) { c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); } state.frozen = true; }
+      if (fr) acc = 0;
+    }
     while (acc >= PHYS_DT && n < (lf ? 20 : 3) && (!lf || performance.now() - t0 < 30)) { stepPhysics(); acc -= PHYS_DT; n++; }
     if (acc > PHYS_DT) acc = 0;
     const f = state.frame;
@@ -1202,7 +1217,8 @@ async function main() {
     let dirty = false, awakeN = 0, sumSp = 0, maxSp = 0, maxW = 0, young = false;
     const fz = state.frame, busy = !!(fz && (fz.lifting || fz.shake)) || state.taps.length > 0 || state.orbit;
     const now2 = performance.now();
-    for (const c of all) {
+    const skipSync = state.frozen && !state.dirtyAll;
+    for (const c of skipSync ? [] : all) {
       const b = c.body;
       const sl = b.isSleeping();
       if (sl && c.synced) continue;
@@ -1222,6 +1238,7 @@ async function main() {
       c.mesh.setMatrixAt(c.idx, m4);
       if (t.y < -40) c.kill = true;
     }
+    if (maxSp > 3) state.act = now2; // まだ動いているあいだは止めない
     state.dbg = [awakeN, +(sumSp / Math.max(1, awakeN)).toFixed(3), +maxSp.toFixed(2), +maxW.toFixed(2)];
     if (dirty || state.dirtyAll) { for (const e of entries) for (const m of Object.values(e.meshes)) m.instanceMatrix.needsUpdate = true; state.dirtyAll = false; }
     for (let i = all.length - 1; i >= 0; i--) if (all[i].kill) removeClip(all[i]);
