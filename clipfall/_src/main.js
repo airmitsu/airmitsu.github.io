@@ -104,7 +104,8 @@ async function main() {
     try { KINDS[k.id] = k.make(kctx); } catch (e) { console.error('アイテムの読み込み失敗: ' + k.id, e); }
   }
   if (!Object.keys(KINDS).length) { $('msg').textContent = 'アイテム(kinds/)が読み込まれていません。'; $('msg').style.display = 'block'; }
-  const itemSize = () => (KINDS[state.kind] ? KINDS[state.kind].rad * 2 : 3.5); // アイテムの長さ(cm)の目安
+  const ksOf = (k) => (state.ks && state.ks[k] > 0 ? state.ks[k] : 1); // アイテムの種類ごとの大きさの倍数
+  const itemSize = () => (KINDS[state.kind] ? KINDS[state.kind].rad * 2 * ksOf(state.kind) : 3.5); // アイテムの長さ(cm)の目安
   const RSTEPS = [0.25, 0.5, 0.75, 1, 1.5, 2];
   const spreadCm = () => parseFloat($('spread').value) * itemSize();
   const removeRadiusCm = () => RSTEPS[(parseInt($('rradius').value) || 3) - 1] * itemSize();
@@ -204,17 +205,28 @@ async function main() {
     }
     return m;
   }
-  function addBody(entry, kind, pos, rot) {
+  function scaleDesc(cd, k) { // 当たり判定を、倍数ぶん大きくする(作るときに1回だけ)
+    if (k === 1) return cd;
+    const sh = cd.shape;
+    if (sh.radius !== undefined) sh.radius *= k;
+    if (sh.halfHeight !== undefined) sh.halfHeight *= k;
+    if (sh.halfExtents) { sh.halfExtents.x *= k; sh.halfExtents.y *= k; sh.halfExtents.z *= k; }
+    if (sh.vertices) for (let i = 0; i < sh.vertices.length; i++) sh.vertices[i] *= k;
+    cd.translation.x *= k; cd.translation.y *= k; cd.translation.z *= k;
+    return cd;
+  }
+  function addBody(entry, kind, pos, rot, sc) {
     const K = KINDS[kind];
+    sc = sc > 0 ? sc : ksOf(kind);
     if (!K) return null;
     const mesh = meshOf(entry, kind), arr = entry.arrs[kind];
     if (arr.length >= CAP) return null;
     const rb = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation(rot).setLinearDamping(0.05).setAngularDamping(0.7));
     for (const cd of K.cols()) {
       if (!cd) { world.removeRigidBody(rb); return null; }
-      world.createCollider(cd.setFriction(K.friction).setRestitution(0.05).setDensity(K.density), rb);
+      world.createCollider(scaleDesc(cd, sc).setFriction(K.friction).setRestitution(0.05).setDensity(K.density), rb);
     }
-    const c = { body: rb, entry, kind, mesh, arr, idx: arr.length, gi: all.length, x: pos.x, y: pos.y, z: pos.z, speed: 0, synced: false, t0: performance.now() };
+    const c = { sc, body: rb, entry, kind, mesh, arr, idx: arr.length, gi: all.length, x: pos.x, y: pos.y, z: pos.z, speed: 0, synced: false, t0: performance.now() };
     if (state.frame && state.frame.carried) { c.carried = !!state.frame.liftP && !inArea(pos.x, pos.z); c.y0 = pos.y; }
     arr.push(c); all.push(c);
     mesh.count = arr.length;
@@ -263,7 +275,7 @@ async function main() {
   function restoreClip(q) {
     const entry = entries[q.e];
     if (!entry) return;
-    addBody(entry, q.k || 'clip', q.p, q.r);
+    addBody(entry, q.k || 'clip', q.p, q.r, q.s);
   }
   function removeClip(c) {
     const arr = c.arr;
@@ -638,7 +650,7 @@ async function main() {
     const f = state.frame;
     if (!f || f.gone || f.carried) { toast('いまは埋められません。'); return; }
     if (!f.cut.some((c) => c)) { toast('くりぬきのエリアがありません。'); return; }
-    const R = KINDS[state.kind].rad, step = R * 2 * 1.02, H = state.wallH;
+    const R = KINDS[state.kind].rad * ksOf(state.kind), step = R * 2 * 1.02, H = state.wallH;
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     f.loops.forEach((l, i) => { if (f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
     const cells = [];
@@ -857,7 +869,13 @@ async function main() {
     const pal = ['#f2b01e', '#2aa84a', '#8e44ad', '#ff7aa8', '#18a5b0', '#222222'];
     addEntry(pal[entries.length % pal.length], 1);
   });
-  $('kindSel').addEventListener('change', () => { state.kind = $('kindSel').value; });
+  $('kindSel').addEventListener('change', () => { state.kind = $('kindSel').value; $('kscale').value = ksOf(state.kind); updLabels(); });
+  $('kscale').addEventListener('change', () => {
+    let v = parseFloat($('kscale').value);
+    if (!(v > 0)) v = 1;
+    v = Math.min(5, Math.max(0.2, v));
+    $('kscale').value = v; state.ks = state.ks || {}; state.ks[state.kind] = v; updLabels();
+  });
   $('gloss').addEventListener('input', () => { state.gloss = parseFloat($('gloss').value); applyGloss(); });
   function updateLight() {
     const az = (parseFloat($('az').value) * Math.PI) / 180, el = (parseFloat($('el').value) * Math.PI) / 180;
@@ -932,7 +950,7 @@ async function main() {
       if (!$('liftFrame').checked && !$('liftPlate').checked) { toast('持ち上げるものを選んでください。'); return; }
       f.liftW = $('liftFrame').checked; f.liftP = $('liftPlate').checked; f.full.visible = f.liftP;
       $('liftFrame').disabled = $('liftPlate').disabled = true;
-      state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; });
+      state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, s: c.sc, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; });
       $('restoreBtn').disabled = false; f.carried = true;
       for (const c of all) { c.carried = f.liftP && !inArea(c.x, c.z); c.y0 = c.y; }
     }
@@ -1189,6 +1207,7 @@ async function main() {
       c.x = t.x; c.y = t.y; c.z = t.z;
       c.synced = sl;
       vp.set(t.x, t.y, t.z); vq.set(r.x, r.y, r.z, r.w);
+      vs.setScalar(c.sc || 1);
       m4.compose(vp, vq, vs);
       c.mesh.setMatrixAt(c.idx, m4);
       if (t.y < -40) c.kill = true;
@@ -1231,15 +1250,15 @@ async function main() {
     const f = state.frame;
     const mid = f && f.carried && !f.gone && state.snap; // 外している途中は、外す前の状態を保存
     const clips = mid
-      ? state.snap.map((q) => [q.e, q.k || 'clip', r4(q.p.x), r4(q.p.y), r4(q.p.z), r4(q.r.x), r4(q.r.y), r4(q.r.z), r4(q.r.w)])
-      : all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return [entries.indexOf(c.entry), c.kind, r4(p.x), r4(p.y), r4(p.z), r4(r.x), r4(r.y), r4(r.z), r4(r.w)]; });
+      ? state.snap.map((q) => [q.e, q.k || 'clip', r4(q.p.x), r4(q.p.y), r4(q.p.z), r4(q.r.x), r4(q.r.y), r4(q.r.z), r4(q.r.w), q.s || 1])
+      : all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return [entries.indexOf(c.entry), c.kind, r4(p.x), r4(p.y), r4(p.z), r4(r.x), r4(r.y), r4(r.z), r4(r.w), c.sc || 1]; });
     const cad = cadItemsNow();
     if (cad) cadSaved = cad;
     return {
       v: 1, ts: Date.now(), dxf: state.dxfText || null, name: state.dxf ? state.dxf.name : '', fromCad: !!(state.dxf && state.dxf.fromCad),
       scaleMM: state.scaleMM, tol: state.tolDXF, lockC: state.lockC || null, cut: state.cut.slice(),
       wallH: $('wallh').value, contain: $('contain').checked, gone: !!(f && f.gone), lw: f ? f.liftW : true, lp: f ? f.liftP : true,
-      kind: state.kind, gloss: state.gloss, colors: entries.map((e) => ({ hex: e.hex, ratio: e.ratio })), clips, cad,
+      kind: state.kind, ks: state.ks || {}, gloss: state.gloss, colors: entries.map((e) => ({ hex: e.hex, ratio: e.ratio })), clips, cad,
     };
   }
   function markGone(f, w, p) { finishLift(f, w, p); }
@@ -1250,7 +1269,8 @@ async function main() {
     entries.length = 0;
     for (const c of s.colors && s.colors.length ? s.colors : [{ hex: '#c9ced6', ratio: 1 }]) addEntry(c.hex, c.ratio);
     state.gloss = s.gloss ?? state.gloss; $('gloss').value = state.gloss; applyGloss();
-    state.kind = KINDS[s.kind] ? s.kind : Object.keys(KINDS)[0]; $('kindSel').value = state.kind;
+    state.ks = s.ks && typeof s.ks === 'object' ? { ...s.ks } : {};
+    state.kind = KINDS[s.kind] ? s.kind : Object.keys(KINDS)[0]; $('kindSel').value = state.kind; $('kscale').value = ksOf(state.kind);
     if (s.dxf) {
       loadDXFText(s.dxf, s.name || '保存データ', !!s.fromCad);
       state.scaleMM = s.scaleMM; state.tolDXF = s.tol; state.lockC = s.lockC; state.cut = (s.cut || []).slice();
@@ -1259,7 +1279,7 @@ async function main() {
       buildFrame(true);
       syncSize();
     }
-    for (const q of s.clips || []) restoreClip({ e: q[0], k: q[1], p: { x: q[2], y: q[3], z: q[4] }, r: { x: q[5], y: q[6], z: q[7], w: q[8] } });
+    for (const q of s.clips || []) restoreClip({ e: q[0], k: q[1], p: { x: q[2], y: q[3], z: q[4] }, r: { x: q[5], y: q[6], z: q[7], w: q[8] }, s: q[9] });
     const f = state.frame;
     state.snap = null; $('restoreBtn').disabled = true; $('liftBtn').disabled = false; $('liftBtn').textContent = '持ち上げる'; $('liftFrame').disabled = $('liftPlate').disabled = false; $('liftFrame').checked = $('liftPlate').checked = true;
     if (f && s.gone) markGone(f, s.lw !== false, s.lp !== false);
