@@ -158,7 +158,8 @@ async function main() {
   state.kind = Object.keys(KINDS)[0];
   $('kindSel').innerHTML = Object.keys(KINDS).map((id) => `<option value="${id}">${KINDS[id].name}</option>`).join('');
   state.taps = [];
-  state.liftTick = 0;
+  state.liftTick = 0; state.calm = 0;
+  const ZERO = { x: 0, y: 0, z: 0 }, SLOW_V = 1.5, SLOW_W = 2.5;
   const entries = []; // 色
   const all = []; // 全クリップ
   let entrySeq = 0;
@@ -226,7 +227,7 @@ async function main() {
       if (!cd) { world.removeRigidBody(rb); return null; }
       world.createCollider(scaleDesc(cd, sc).setFriction(K.friction).setRestitution(0.05).setDensity(K.density), rb);
     }
-    const c = { sc, body: rb, entry, kind, mesh, arr, idx: arr.length, gi: all.length, x: pos.x, y: pos.y, z: pos.z, speed: 0, synced: false, t0: performance.now() };
+    const c = { calm: 0, sc, body: rb, entry, kind, mesh, arr, idx: arr.length, gi: all.length, x: pos.x, y: pos.y, z: pos.z, speed: 0, synced: false, t0: performance.now() };
     if (state.frame && state.frame.carried) { c.carried = !!state.frame.liftP && !inArea(pos.x, pos.z); c.y0 = pos.y; }
     arr.push(c); all.push(c);
     mesh.count = arr.length;
@@ -953,6 +954,7 @@ async function main() {
       state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, s: c.sc, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; });
       $('restoreBtn').disabled = false; f.carried = true;
       for (const c of all) { c.carried = f.liftP && !inArea(c.x, c.z); c.y0 = c.y; }
+      for (const c of all) c.body.wakeUp();
     }
     f.lifting = !f.lifting;
     $('liftBtn').textContent = f.lifting ? '一時停止' : '持ち上げる';
@@ -1150,6 +1152,7 @@ async function main() {
     if (f && f.lifting && !f.gone) {
       const sp = liftSpeed();
       f.lift += sp * PHYS_DT;
+      if (state.liftTick % 8 === 7) for (const c of all) c.body.wakeUp();
       if (++state.liftTick % 8 === 0) for (const c of all) { if (!c.carried && c.y0 !== undefined && c.body.translation().y > c.y0 + 0.5) c.carried = true; } // 枠に引っかかって上がったものも、いっしょに取り除く
       if (f.liftW && f.body) f.body.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
       if (f.liftP && f.pbody) f.pbody.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
@@ -1196,7 +1199,9 @@ async function main() {
     } else { state.removeAcc = 0; }
 
     // 同期
-    let dirty = false;
+    let dirty = false, awakeN = 0, sumSp = 0, maxSp = 0, maxW = 0, young = false;
+    const fz = state.frame, busy = !!(fz && (fz.lifting || fz.shake)) || state.taps.length > 0 || state.orbit;
+    const now2 = performance.now();
     for (const c of all) {
       const b = c.body;
       const sl = b.isSleeping();
@@ -1206,12 +1211,18 @@ async function main() {
       c.speed = sl ? 0 : Math.hypot(t.x - c.x, t.y - c.y, t.z - c.z) / Math.max(dt, 1e-3);
       c.x = t.x; c.y = t.y; c.z = t.z;
       c.synced = sl;
+      if (!sl) {
+        awakeN++; sumSp += c.speed; if (c.speed > maxSp) maxSp = c.speed;
+        // ほぼ止まっているものは、ゆれを消す(速度を0にする)。落下中や、ぶつかった直後は対象外
+        if (!busy && now2 - c.t0 > 700 && c.speed < SLOW_V) { const av = b.angvel(), w = Math.hypot(av.x, av.y, av.z); if (w > maxW) maxW = w; if (w < SLOW_W) { b.setLinvel(ZERO, false); b.setAngvel(ZERO, false); } }
+      }
       vp.set(t.x, t.y, t.z); vq.set(r.x, r.y, r.z, r.w);
       vs.setScalar(c.sc || 1);
       m4.compose(vp, vq, vs);
       c.mesh.setMatrixAt(c.idx, m4);
       if (t.y < -40) c.kill = true;
     }
+    state.dbg = [awakeN, +(sumSp / Math.max(1, awakeN)).toFixed(3), +maxSp.toFixed(2), +maxW.toFixed(2)];
     if (dirty || state.dirtyAll) { for (const e of entries) for (const m of Object.values(e.meshes)) m.instanceMatrix.needsUpdate = true; state.dirtyAll = false; }
     for (let i = all.length - 1; i >= 0; i--) if (all[i].kill) removeClip(all[i]);
 
