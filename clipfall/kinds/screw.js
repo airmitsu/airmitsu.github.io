@@ -4,9 +4,9 @@
   make: function (ctx) {
     var u = ctx.util;
     return {
-      name: 'ネジ', rad: 1.25, density: 6, friction: 0.55,
-      geo: function (q) { return u.makeBolt(2.0, 0.17, 0.36, 0.22, false, 0.11, q === 'hi'); },
-      cols: function () { return u.boltCols(2.0, 0.17, 0.36, 0.22); },
+      name: 'ネジ', rad: 0.7, density: 6, friction: 0.55,
+      geo: function (q) { return u.makeBolt(1.0, 0.17, 0.36, 0.22, false, 0.11, q === 'hi'); },
+      cols: function () { return u.boltCols(1.0, 0.17, 0.36, 0.22); },
     };
   },
 });
