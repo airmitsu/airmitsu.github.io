@@ -1060,14 +1060,22 @@ async function main() {
       const tc = t.getContext('2d', { willReadFrequently: true }); tc.drawImage(canvas, 0, 0);
       const d = tc.getImageData(0, 0, Wp, Hp).data;
       let x0 = Wp, y0 = Hp, x1 = -1, y1 = -1;
-      for (let y = 0; y < Hp; y++) { const row = y * Wp * 4; for (let x = 0; x < Wp; x++) if (d[row + x * 4 + 3] > 2) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
-      if (x1 >= x0 && y1 >= y0) { found = true; const pad = 3; bx0 = Math.max(0, x0 - pad); by0 = Math.max(0, y0 - pad); bw = Math.min(Wp, x1 + 1 + pad) - bx0; bh = Math.min(Hp, y1 + 1 + pad) - by0; }
+      for (let y = 0; y < Hp; y++) { const row = y * Wp * 4; for (let x = 0; x < Wp; x++) if (d[row + x * 4 + 3] > 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+      if (x1 >= x0 && y1 >= y0) { found = true; const pad = 8; bx0 = Math.max(0, x0 - pad); by0 = Math.max(0, y0 - pad); bw = Math.min(Wp, x1 + 1 + pad) - bx0; bh = Math.min(Hp, y1 + 1 + pad) - by0; }
     } catch (e) { found = false; }
     // 2) その範囲だけを、指定した横幅で描く
     let W = Math.min(maxSize, wantW), clamped = W < wantW;
     let sc = W / bw, H = Math.max(1, Math.round(bh * sc));
     if (H > maxSize) { H = maxSize; sc = H / bh; W = Math.max(1, Math.round(bw * sc)); clamped = true; }
     renderer.setSize(W, H, false);
+    // このPCで実際に確保できた大きさを確かめる(足りないと絵の一部が切れるので、小さくして描き直す)
+    for (let i = 0; i < 3; i++) {
+      const dw = gl.drawingBufferWidth, dh = gl.drawingBufferHeight;
+      if (dw >= W && dh >= H) break;
+      const k = Math.min(dw / W, dh / H) * 0.98;
+      W = Math.max(1, Math.floor(W * k)); H = Math.max(1, Math.floor(H * k)); sc = W / bw; clamped = true;
+      renderer.setSize(W, H, false);
+    }
     if (found) camera.setViewOffset(Wp * sc, Hp * sc, bx0 * sc, by0 * sc, W, H);
     renderer.render(scene, camera);
     if (found) camera.clearViewOffset();
