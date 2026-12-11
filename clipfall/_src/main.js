@@ -1036,10 +1036,8 @@ async function main() {
   function exportPNG() {
     const gl = renderer.getContext();
     const maxSize = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), 8192);
-    let W = Math.max(200, Math.min(maxSize, parseInt($('outW').value) || 2000));
+    const wantW = Math.max(200, parseInt($('outW').value) || 2000); // 切り抜いたあとの横幅
     const aspect = canvas.clientWidth / canvas.clientHeight;
-    let H = Math.round(W / aspect);
-    if (H > maxSize) { H = maxSize; W = Math.round(H * aspect); }
     const f = state.frame;
     const keep = { ring: ring.visible, fr: f && f.group.visible, ho: f && f.holeGroup.visible, fi: f && f.fills.visible, sh: floor.visible, pl: f && f.plateGroup.visible };
     ring.visible = false;
@@ -1052,29 +1050,36 @@ async function main() {
     if (f && f.pbody) f.plateGroup.visible = $('outLid').checked;
     for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, 'hi');
     renderer.setPixelRatio(1);
-    renderer.setSize(W, H, false);
+    // 1) 小さく描いて、写っているものの範囲を調べる
+    const Wp = 800, Hp = Math.max(1, Math.round(Wp / aspect));
+    renderer.setSize(Wp, Hp, false);
     renderer.render(scene, camera);
-    for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, state.precise ? 'hi' : 'lo');
-    // 写っているものの外枠で切り抜く(透明な余白を除く)
-    let outCv = canvas, cw = W, ch = H;
+    let bx0 = 0, by0 = 0, bw = Wp, bh = Hp, found = false;
     try {
-      const t = document.createElement('canvas'); t.width = W; t.height = H;
+      const t = document.createElement('canvas'); t.width = Wp; t.height = Hp;
       const tc = t.getContext('2d', { willReadFrequently: true }); tc.drawImage(canvas, 0, 0);
-      const d = tc.getImageData(0, 0, W, H).data;
-      let x0 = W, y0 = H, x1 = -1, y1 = -1;
-      for (let y = 0; y < H; y++) { const row = y * W * 4; for (let x = 0; x < W; x++) if (d[row + x * 4 + 3] > 2) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
-      if (x1 >= x0 && y1 >= y0) {
-        cw = x1 - x0 + 1; ch = y1 - y0 + 1;
-        outCv = document.createElement('canvas'); outCv.width = cw; outCv.height = ch;
-        outCv.getContext('2d').drawImage(t, x0, y0, cw, ch, 0, 0, cw, ch);
-      }
-    } catch (e) { outCv = canvas; cw = W; ch = H; }
+      const d = tc.getImageData(0, 0, Wp, Hp).data;
+      let x0 = Wp, y0 = Hp, x1 = -1, y1 = -1;
+      for (let y = 0; y < Hp; y++) { const row = y * Wp * 4; for (let x = 0; x < Wp; x++) if (d[row + x * 4 + 3] > 2) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+      if (x1 >= x0 && y1 >= y0) { found = true; const pad = 3; bx0 = Math.max(0, x0 - pad); by0 = Math.max(0, y0 - pad); bw = Math.min(Wp, x1 + 1 + pad) - bx0; bh = Math.min(Hp, y1 + 1 + pad) - by0; }
+    } catch (e) { found = false; }
+    // 2) その範囲だけを、指定した横幅で描く
+    let W = Math.min(maxSize, wantW), clamped = W < wantW;
+    let sc = W / bw, H = Math.max(1, Math.round(bh * sc));
+    if (H > maxSize) { H = maxSize; sc = H / bh; W = Math.max(1, Math.round(bw * sc)); clamped = true; }
+    renderer.setSize(W, H, false);
+    if (found) camera.setViewOffset(Wp * sc, Hp * sc, bx0 * sc, by0 * sc, W, H);
+    renderer.render(scene, camera);
+    if (found) camera.clearViewOffset();
+    for (const e of entries) for (const k in e.meshes) e.meshes[k].geometry = geoOf(k, state.precise ? 'hi' : 'lo');
+    const outCv = canvas, cw = canvas.width, ch = canvas.height;
+    if (cw < W) clamped = true;
     outCv.toBlob((blob) => {
       if (!blob) { $('msg').textContent = '画像を作れませんでした(サイズを小さくしてみて)。'; $('msg').style.display = 'block'; return; }
       if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
       lastBlob = blob; lastBlobUrl = URL.createObjectURL(blob);
       $('pvImg').src = lastBlobUrl;
-      $('pvInfo').textContent = `${cw} × ${ch} px / 背景透過PNG(外枠で切り抜き)`;
+      $('pvInfo').textContent = `${cw} × ${ch} px / 背景透過PNG(外枠で切り抜き)` + (clamped ? `(このPCでは ${cw}px が上限)` : '');
       $('preview').style.display = 'flex';
     }, 'image/png');
     // 元に戻す
