@@ -643,12 +643,12 @@ async function main() {
     const hm = new Map();
     for (const c of all) { const k = key(Math.floor(c.x / cs), Math.floor(c.z / cs)); const h = c.y + 0.3 * ks; if (h > (hm.get(k) || 0)) hm.set(k, h); }
     const H0 = (ix, iz) => hm.get(key(ix, iz)) || 0;
-    const ok = (ix, iz) => { const x = (ix + 0.5) * cs, z = (iz + 0.5) * cs; return insideFrame(x, z) && Math.abs(x) <= state.S - 2 && Math.abs(z) <= state.S - 2; };
+    const ok = (ix, iz) => { const x = (ix + 0.5) * cs, z = (iz + 0.5) * cs, m = cs * 0.5; return Math.abs(x) <= state.S - 2 && Math.abs(z) <= state.S - 2 && insideFrame(x, z) && insideFrame(x + m, z) && insideFrame(x - m, z) && insideFrame(x, z + m) && insideFrame(x, z - m); }; // 壁にかからない所だけ
     const inc = 1 / (0.5 / (ks * ks * ks) * cs * cs); // 1個で上がる高さの目安
     const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
     for (let i = 0; i < n; i++) {
       let ix = Math.floor(g.x / cs), iz = Math.floor(g.z / cs);
-      if (!ok(ix, iz)) { let best = null; for (let r = 1; r < 6 && !best; r++) for (const [dx, dz] of NB) if (ok(ix + dx * r, iz + dz * r)) { best = [ix + dx * r, iz + dz * r]; break; } if (!best) return; [ix, iz] = best; }
+      if (!ok(ix, iz)) { let best = null; for (let r = 1; r < 14 && !best; r++) for (let dx = -r; dx <= r && !best; dx++) for (let dz = -r; dz <= r; dz++) if ((Math.abs(dx) === r || Math.abs(dz) === r) && ok(ix + dx, iz + dz)) { best = [ix + dx, iz + dz]; break; } if (!best) return; [ix, iz] = best; }
       for (let st = 0; st < 400; st++) {
         const h = H0(ix, iz); let bh = h - inc * 0.6, cand = [];
         for (const [dx, dz] of NB) { const jx = ix + dx, jz = iz + dz; if (!ok(jx, jz)) continue; const hh = H0(jx, jz); if (hh < bh - 1e-9) { bh = hh; cand = [[jx, jz]]; } else if (hh <= bh + 1e-9 && hh < h - inc * 0.6) cand.push([jx, jz]); }
