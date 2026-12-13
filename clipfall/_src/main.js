@@ -213,7 +213,7 @@ async function main() {
     if (sh.radius !== undefined) sh.radius *= k;
     if (sh.halfHeight !== undefined) sh.halfHeight *= k;
     if (sh.halfExtents) { sh.halfExtents.x *= k; sh.halfExtents.y *= k; sh.halfExtents.z *= k; }
-    if (sh.vertices) for (let i = 0; i < sh.vertices.length; i++) sh.vertices[i] *= k;
+    if (sh.vertices) { const v = new Float32Array(sh.vertices.length); for (let i = 0; i < v.length; i++) v[i] = sh.vertices[i] * k; sh.vertices = v; }
     cd.translation.x *= k; cd.translation.y *= k; cd.translation.z *= k;
     return cd;
   }
@@ -672,8 +672,8 @@ async function main() {
       top = pileTopP(0.97);
       if (round > 0 && top >= H - 0.2) break;
       if (performance.now() - t0 > 30000) break;
-      let rho = 0.08; // 1cm^3あたりの個数(最初の目安。2回目以降は実測)
-      if (all.length > 20) rho = Math.min(0.5, all.length / (A * Math.max(pileTopP(0.9) + 0.5, 1)));
+      let rho = 0.08 / Math.pow(ksOf(state.kind), 3); // 1cm^3あたりの個数(最初の目安。2回目以降は実測)
+      if (all.length > 20) rho = Math.min(0.5 / Math.pow(ksOf(state.kind), 3), all.length / (A * Math.max(pileTopP(0.9) + 0.5, 1)));
       let n = Math.ceil(rho * A * Math.max(H - (round ? top : 0), 0.5) * (round ? 1.1 : 1.0));
       n = Math.min(n, MAX_CLIPS - all.length);
       toast(`埋めています… ${round + 1}回目(${all.length}個 / 高さ ${top.toFixed(1)}/${H} cm)`);
@@ -686,17 +686,20 @@ async function main() {
         for (const i of idx) {
           if (placed >= n) break;
           const [cx, cz] = cells[i];
-          if (addBody(drawColor(), state.kind, { x: cx + (Math.random() - 0.5) * 0.3, y, z: cz + (Math.random() - 0.5) * 0.3 }, randQuat())) placed++;
+          let okb = null; try { okb = addBody(drawColor(), state.kind, { x: cx + (Math.random() - 0.5) * 0.3, y, z: cz + (Math.random() - 0.5) * 0.3 }, randQuat()); } catch (e) { window.__fe = [String(e), all.length, cx, y, cz, R, cells.length]; throw e; }
+          if (okb) placed++;
+          if (placed % 150 === 149) { toast(`埋めています… ${round + 1}回目(置いた ${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
         }
       }
-      settleNow(5000);
+      for (let k = 0; k < 6; k++) { settleNow(700); toast(`埋めています… ${round + 1}回目・落ち着かせ中(${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
     }
     // 枠の高さより上にはみ出した分は取り除く
     for (const c of all.slice()) if (c.body.translation().y > H) removeClip(c);
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
     state.dirtyAll = true;
     filling = false;
-    toast(`枠の高さまで埋めました(${all.length}個・${round}回で・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
+    const lim = all.length >= MAX_CLIPS - 5 ? `・上限${MAX_CLIPS}個に達したので途中まで` : '';
+    toast(`枠の高さまで埋めました${lim}(${all.length}個・${round}回で・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
   }
   $('fillBtn').addEventListener('click', () => { if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } setTimeout(fillInstant, 40); });
   // 精密表示(確認用): 細かい形に切り替えて見るだけ。操作と物理は止める
