@@ -664,7 +664,7 @@ async function main() {
     world.timestep = 1 / 80;
     for (let i = 0; i < 2000 && performance.now() - t0 < maxMs; i++) {
       world.step();
-      if (i % 15 === 14) { let awake = 0; for (const c of all) if (!c.body.isSleeping()) awake++; if (awake === 0) break; }
+      if (i % 15 === 14) { let mx = 0; for (const c of all) { if (c.fx) continue; const v = c.body.linvel(); const q = v.x * v.x + v.y * v.y + v.z * v.z; if (q > mx) mx = q; } if (mx < 4 && i > 45) break; }
     }
     world.timestep = dt0;
   }
@@ -841,7 +841,13 @@ async function main() {
         // タップ1回で、指定した数だけ投入する(押し続けない)
         const n = Math.max(1, Math.min(300, parseInt($('tapN').value) || 1));
         if (all.length >= MAX_CLIPS) { toast(`アイテムが上限の${MAX_CLIPS}個に達しています。`); return; }
-        state.taps.push({ left: n, tries: n * 10, x: e.clientX, y: e.clientY, R: Math.min(Math.max(spreadCm(), 1.1 * Math.sqrt(n) * itemSize() / 3.5), 3 * spreadCm()) });
+        // 落ちる様子は見せず、落ち着いた結果だけを出す
+        const Rt = Math.min(Math.max(spreadCm(), 1.1 * Math.sqrt(n) * itemSize() / 3.5), 3 * spreadCm());
+        let left = n, tries = n * 10;
+        while (left > 0 && tries-- > 0) if (throwStep(e.clientX, e.clientY, Rt)) left--;
+        settleNow(2500);
+        for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
+        state.dirtyAll = true; touchAct();
       } else {
         state.holding = true;
         canvas.setPointerCapture(e.pointerId);
