@@ -218,7 +218,7 @@ async function main() {
     return cd;
   }
   function addBody(entry, kind, pos, rot, sc) {
-    touchAct();
+    touchAct(); unfixAll();
     const K = KINDS[kind];
     sc = sc > 0 ? sc : ksOf(kind);
     if (!K) return null;
@@ -281,7 +281,8 @@ async function main() {
     addBody(entry, q.k || 'clip', q.p, q.r, q.s);
   }
   // 山の奥に埋もれて動かないものは固定扱いにして、物理の計算から外す(何かしたときだけ戻す)
-  function unfixAll() { for (const c of all) if (c.fx) { c.fx = false; c.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); } }
+  let anyFixed = false;
+  function unfixAll() { if (!anyFixed) return; anyFixed = false; for (const c of all) if (c.fx) { c.fx = false; c.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); } }
   function unfixNear(x, y, z, r) {
     const r2 = r * r;
     for (const c of all) if (c.fx) { const dx = c.x - x, dy = c.y - y, dz = c.z - z; if (dx * dx + dy * dy + dz * dz < r2) { c.fx = false; c.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); } }
@@ -296,12 +297,12 @@ async function main() {
     for (const c of all) {
       if (c.fx || c.speed > 1.5 || performance.now() - c.t0 < 2000) continue;
       const t = top.get(key(c.x, c.z));
-      if (t - c.y > 3 + 2 * (KINDS[c.kind].rad * c.sc)) { c.fx = true; c.body.setBodyType(RAPIER.RigidBodyType.Fixed, true); }
+      if (t - c.y > 3 + 2 * (KINDS[c.kind].rad * c.sc)) { c.fx = true; anyFixed = true; c.body.setBodyType(RAPIER.RigidBodyType.Fixed, true); }
     }
   }
   let clearing = false;
   function removeClip(c) {
-    if (!clearing) unfixNear(c.x, c.y, c.z, 6 + 2 * KINDS[c.kind].rad * c.sc);
+    if (!clearing) unfixAll();
     touchAct();
     const arr = c.arr;
     const last = arr[arr.length - 1];
@@ -636,6 +637,7 @@ async function main() {
     return { x, y, z };
   }
   function heapThrow(px, py, n) {
+    unfixAll();
     const g = pointerGround(false, px, py);
     if (!g) return;
     const ks = Math.max(0.15, KINDS[state.kind].rad * ksOf(state.kind) / 1.75), thr = 5.3 * ks * ks;
@@ -663,7 +665,7 @@ async function main() {
         const sy = base + h * 0.45 * ks;
         let bad = false;
         for (const c of near) { const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz; if (dx * dx + dy * dy + dz * dz < thr) { bad = true; break; } }
-        if (!bad) { unfixNear(sx, sy, sz, 4 * ks + 3); if (spawnClip(sx, sy, sz)) { hm.set(key(ix, iz), H0(ix, iz) + inc); } break; }
+        if (!bad) { if (spawnClip(sx, sy, sz)) { hm.set(key(ix, iz), H0(ix, iz) + inc); } break; }
       }
     }
   }
@@ -685,7 +687,7 @@ async function main() {
         const sy = base + h * 0.45 * ks + Math.random() * 0.3 * ks;
         let bad = false;
         for (const c of near) { const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz; if (dx * dx + dy * dy + dz * dz < thr) { bad = true; break; } }
-        if (!bad) { unfixNear(sx, sy, sz, 4 * ks + 3); return spawnClip(sx, sy, sz); }
+        if (!bad) { unfixAll(); return spawnClip(sx, sy, sz); }
       }
     }
     return false;
@@ -1003,6 +1005,15 @@ async function main() {
     $('restoreBtn').disabled = true;
     toast('外す前の状態に戻しました。');
   });
+  $('redrawBtn').addEventListener('click', () => {
+    if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
+    unfixAll();
+    for (const c of all) c.body.wakeUp();
+    settleNow(4000);
+    for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
+    state.frozen = false; state.dirtyAll = true; touchAct();
+    toast('再描画しました。');
+  });
   $('shakeBtn').addEventListener('click', () => {
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     // すりきる: 枠の高さを超えているアイテムを、動かさずにその場で取り除く
@@ -1264,7 +1275,8 @@ async function main() {
     {
       const fb = state.frame, idleMs = (parseFloat($('idleSec').value) || 0) * 1000;
       if ((fb && (fb.lifting || fb.shake)) || state.taps.length > 0) touchAct();
-      const fr = idleMs > 0 && t0 - state.act > idleMs;
+      let fr = idleMs > 0 && t0 - state.act > idleMs;
+      if (fr && !state.frozen) { let mx = 0; for (const c of all) if (!c.fx && c.speed > mx) mx = c.speed; if (mx > 3 && t0 - state.act < idleMs + 30000) fr = false; } // まだ動いているものがあるうちは止めない
       if (fr && !state.frozen) { for (const c of all) { c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); } state.frozen = true; }
       if (fr) acc = 0;
       else if (t0 - buryT > 500) { buryT = t0; buryStep(); }
