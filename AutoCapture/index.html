@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>本の自動撮影 v0.10</title>
+<title>本の自動撮影 v0.11</title>
 <meta name="theme-color" content="#1c1c1e">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -42,6 +42,7 @@ small{color:#aaa}
 <div id="bar">
 <button id="bStart">カメラ</button>
 <button id="bCorner" class="g" disabled>枠設定</button>
+<button id="bUp" class="g">本の上 <span id="arr" style="display:inline-block">↑</span></button>
 <button id="bUndo" class="g" style="display:none">戻す</button>
 <button id="bAuto" disabled>自動 開始</button>
 <button id="bShot" class="g" disabled>撮影</button>
@@ -49,7 +50,7 @@ small{color:#aaa}
 <button id="bSet" class="g">設定</button>
 </div>
 <div id="mSet" class="modal"><div class="pan">
-<div class="row"><b>設定 v0.10</b><button class="cl g">閉じる</button></div>
+<div class="row"><b>設定 v0.11</b><button class="cl g">閉じる</button></div>
 <div id="meter"><i id="mf"></i><i id="mkB"></i><i id="mkS"></i></div>
 <small>緑=いまの動き / 赤線=動き検知 / 黄線=静止の幅 (現在 <span id="dv">-</span>)</small>
 <label>綴じ方 <select id="bind"><option value="L">左綴じ(横書き)</option><option value="R">右綴じ(縦書き・漫画)</option></select></label>
@@ -69,6 +70,7 @@ small{color:#aaa}
 <script>
 const $=id=>document.getElementById(id);
 const video=$('v'),setup=$('setup'),st=$('st');
+let bookUp=0;try{bookUp=(+localStorage.getItem('bk_up')||0)%360}catch(_){}
 let mode='none',img=null,auto=false,corners=null,pages=[],busy=false;
 try{corners=JSON.parse(localStorage.getItem('bk_corners')||'null')}catch(e){}
 for(const k of ['Big','Still','Hold']){const e=$('t'+k),o=$('v'+k);const f=()=>{o.textContent=e.value;try{localStorage.setItem('bk_'+k,e.value)}catch(_){}};try{const s=localStorage.getItem('bk_'+k);if(s)e.value=s}catch(_){};e.oninput=f;f()}
@@ -106,11 +108,13 @@ setup.onpointerdown=e=>{
  if(pts.length<4)st.textContent=pts.length+'/4 点目まで。次: '+['右上','右下','左下'][pts.length-1];
  if(pts.length==4){corners={p:pts,w:setup.width,h:setup.height};try{localStorage.setItem('bk_corners',JSON.stringify(corners))}catch(_){}
   if(mode==='video'){video.style.display='block';setup.style.display='none'}
-  $('bUndo').style.display='none';const oo=orientQuad(pts);st.textContent='枠を保存('+(oo.landscape?'横長の見開き':'縦長の枠')+(oo.k?'・'+(oo.k*90)+'°回して処理':'')+')。②で自動撮影';}
+  $('bUndo').style.display='none';const rq=canonQuad(rotateSrc(snap,setup.width,setup.height,pts,(bookUp/90)%4).q);st.textContent='枠を保存'+(isLandscape(rq)?'':'(見開きが縦長に見えます。「本の上」の向きを確認)')+'。②で自動撮影';}
 };
 function solve(A,b){const n=8;for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}const x=Array(n);for(let i=n-1;i>=0;i--){let s=b[i];for(let c=i+1;c<n;c++)s-=A[i][c]*x[c];x[i]=s/A[i][i]}return x}
 function homography(W,H,q){const d=[[0,0],[W,0],[W,H],[0,H]],A=[],b=[];for(let i=0;i<4;i++){const[x,y]=d[i],[u,v]=q[i];A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v)}return solve(A,b)}
 const queue=[];let working=false,retakeTarget=null;
+function showUp(){$('arr').style.transform='rotate('+bookUp+'deg)'}
+$('bUp').onclick=()=>{bookUp=(bookUp+90)%360;try{localStorage.setItem('bk_up',bookUp)}catch(_){};showUp();st.textContent='本の上: 画面の'+['上','右','下','左'][bookUp/90]+'側'};showUp();
 function frameOK(){const [sw,sh]=srcSize();return corners&&sw&&Math.abs(corners.h*sw/corners.w-sh)<=sh*0.03}
 function capture(){
  if(!corners)return;
@@ -119,7 +123,7 @@ function capture(){
  c.getContext('2d').drawImage(srcEl(),0,0,sw,sh);
  $('flash').style.opacity=.8;setTimeout(()=>$('flash').style.opacity=0,120);
  try{navigator.vibrate(60)}catch(_){}
- const rtg=retakeTarget;retakeTarget=null;queue.push({rtg,c,sw,sh,corners,bind:$('bind').value,flat:$('cFlat').checked,raw:$('cRaw').checked});
+ const rtg=retakeTarget;retakeTarget=null;queue.push({rtg,c,sw,sh,corners,up:bookUp,bind:$('bind').value,flat:$('cFlat').checked,raw:$('cRaw').checked});
  st.textContent='撮影 → 処理待ち '+queue.length;pump();
 }
 async function pump(){
@@ -136,7 +140,7 @@ function lsq(xs,ys,deg){
  for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}
  const x=Array(n);for(let i=n-1;i>=0;i--){let t=b[i];for(let c=i+1;c<n;c++)t-=A[i][c]*x[c];x[i]=t/A[i][i]}return x}
 const pev=(co,x)=>{let r=0;for(let i=co.length-1;i>=0;i--)r=r*x+co[i];return r};
-// ===== v0.10 縁ベースのページごと補正 =====
+// ===== v0.11 縁ベースのページごと補正 =====
 const DSW=1288,BAND=70;
 function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 function ransac(xs,ys,deg,tol,seed){
@@ -269,19 +273,9 @@ function fallbackPage(sd,sw,sh,q,res,side){
  const sc=Math.min(1,3000/hd,2400/wd);
  return warpQuad(sd,sw,sh,Q,Math.max(200,Math.round(wd*sc)),Math.max(200,Math.round(hd*sc)))}
 
-// 4点のタップ順・始点・向きに依存しないよう、見開きの長辺が横になるように画像を回して、TL,TR,BR,BLに正規化する
-function orientQuad(p){
- const cx=p.reduce((a,b)=>a+b[0],0)/4,cy=p.reduce((a,b)=>a+b[1],0)/4;
- const Q=p.slice().sort((a,b)=>Math.atan2(a[1]-cy,a[0]-cx)-Math.atan2(b[1]-cy,b[0]-cx)); // 画面上で時計回り
- const d=(a,b)=>Math.hypot(b[0]-a[0],b[1]-a[1]);
- const cand=(d(Q[0],Q[1])>=d(Q[1],Q[2]))?[0,2]:[1,3];
- const get=s=>[Q[s%4],Q[(s+1)%4],Q[(s+2)%4],Q[(s+3)%4]];
- const dirOf=c=>[c[1][0]-c[0][0],c[1][1]-c[0][1]];
- let best=null;const A=get(cand[0]),B=get(cand[1]),dA=dirOf(A),dB=dirOf(B);
- if(Math.abs(dA[0])>=Math.abs(dA[1])&&Math.abs(dB[0])>=Math.abs(dB[1]))best=dA[0]>dB[0]?A:B; // 長辺が横向き: 右向きの辺を上辺とする
- else{const f=p[0],dd=c=>Math.hypot(c[0][0]-f[0],c[0][1]-f[1]);best=dd(A)<=dd(B)?A:B} // 長辺が縦向き: 最初にタップした点に近い方を左上とする
- const dv=dirOf(best),ang=Math.atan2(dv[1],dv[0]),k=((Math.round(ang/(Math.PI/2))%4)+4)%4;
- return{q:best,k,landscape:Math.hypot(...dv)>=d(best[1],best[2])}}
+// 本の上の向き(画面上で上が指す方向 0/90/180/270°, 時計回り)を指定。画像を回して上を上にそろえ、枠の4点を TL,TR,BR,BL に正規化する
+function canonQuad(p){const s=p.slice().sort((a,b)=>a[1]-b[1]),t=[s[0],s[1]].sort((a,b)=>a[0]-b[0]),u=[s[2],s[3]].sort((a,b)=>a[0]-b[0]);return[t[0],t[1],u[1],u[0]]}
+function isLandscape(q){return Math.hypot(q[1][0]-q[0][0],q[1][1]-q[0][1])>=Math.hypot(q[3][0]-q[0][0],q[3][1]-q[0][1])}
 function rotateSrc(c,sw,sh,q,k){
  if(!k)return{c,sw,sh,q};
  const th=-k*Math.PI/2,co=Math.round(Math.cos(th)),si=Math.round(Math.sin(th));
@@ -293,8 +287,8 @@ function rotateSrc(c,sw,sh,q,k){
 let spN=0;
 async function processItem(it){
  const {c:c0,sw:sw0,sh:sh0,corners:cr}=it,k0=sw0/cr.w;
- const oq=orientQuad(cr.p.map(p=>[p[0]*k0,p[1]*k0])),rs=rotateSrc(c0,sw0,sh0,oq.q,oq.k);
- const c=rs.c,sw=rs.sw,sh=rs.sh,q=rs.q;
+ const rs=rotateSrc(c0,sw0,sh0,cr.p.map(p=>[p[0]*k0,p[1]*k0]),((it.up||0)/90)%4);
+ const c=rs.c,sw=rs.sw,sh=rs.sh,q=canonQuad(rs.q);
  const sd=c.getContext('2d').getImageData(0,0,sw,sh).data;
  let res=null;try{res=analyzeSpread(c,sw,sh,q)}catch(e){console.error(e);res=null}
  const outs={};
@@ -393,6 +387,8 @@ function drawOv(){
  const w=video.videoWidth,h=video.videoHeight;if(!w)return;if(o.width!==w){o.width=w;o.height=h}
  const c=o.getContext('2d'),k=w/corners.w;c.clearRect(0,0,w,h);c.lineWidth=Math.max(3,w/400);c.strokeStyle='#30d158';c.beginPath();
  corners.p.forEach((p,i)=>i?c.lineTo(p[0]*k,p[1]*k):c.moveTo(p[0]*k,p[1]*k));c.closePath();c.stroke();
+ const cx=corners.p.reduce((a,p)=>a+p[0],0)/4*k,cy=corners.p.reduce((a,p)=>a+p[1],0)/4*k,L=Math.min(w,h)*0.12,t=bookUp*Math.PI/180,ux=Math.sin(t),uy=-Math.cos(t);
+ c.lineWidth=Math.max(5,w/250);c.beginPath();c.moveTo(cx-ux*L,cy-uy*L);c.lineTo(cx+ux*L,cy+uy*L);c.moveTo(cx+ux*L,cy+uy*L);c.lineTo(cx+ux*L*.4-uy*L*.5,cy+uy*L*.4+ux*L*.5);c.moveTo(cx+ux*L,cy+uy*L);c.lineTo(cx+ux*L*.4+uy*L*.5,cy+uy*L*.4-ux*L*.5);c.stroke();
 }
 setInterval(drawOv,400);
 
