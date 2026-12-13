@@ -65,6 +65,13 @@ label.c{display:flex;align-items:center;gap:6px;margin:4px 0}
   </div>
   <label class="r"><span>円の分割数</span><input id="nseg" type="range" min="12" max="96" step="2" value="48"><b class="val" id="nsegV">48</b></label>
 
+  <h4>文字</h4>
+  <label class="r"><span>文字</span><input id="txIn" type="text" value="あ" style="width:100%;min-width:0"></label>
+  <label class="r"><span>フォント</span><input id="txFont" list="txFonts" value="Meiryo" style="width:100%;min-width:0"><datalist id="txFonts"><option value="Meiryo"><option value="Yu Gothic"><option value="Yu Mincho"><option value="MS Gothic"><option value="MS Mincho"><option value="BIZ UDPGothic"><option value="BIZ UDPMincho"><option value="Arial"><option value="Times New Roman"></datalist></label>
+  <label class="r"><span>高さ</span><input id="txH" type="number" min="1" step="any" value="100" style="width:100%;min-width:0"></label>
+  <label class="c"><input id="txBold" type="checkbox"> 太字</label>
+  <div class="g"><button id="bTxFonts">PCのフォント一覧</button><button id="bTxPut" class="w">置く</button></div>
+
   <h4>整形</h4>
   <div class="g">
     <button id="bAutoTrim">自動トリム</button>
@@ -960,6 +967,58 @@ function render(){
 function ellFromDrag(a,b,shift){let w=b.x-a.x,h=b.y-a.y;if(shift){const m=Math.max(Math.abs(w),Math.abs(h));w=Math.sign(w||1)*m;h=Math.sign(h||1)*m}
   if(Math.abs(w)*view.s<3||Math.abs(h)*view.s<3)return null;return{type:'ell',cx:a.x+w/2,cy:a.y+h/2,rx:Math.abs(w)/2,ry:Math.abs(h)/2,rot:0,n:NSEG()}}
 
+
+/* ---------- 文字(PCのフォントで輪郭を作る) ---------- */
+function textOutlines(text,family,bold){
+  const lines=String(text).split('\n');let S=300;
+  const cx=document.createElement('canvas').getContext('2d');
+  const fnt=sz=>`${bold?'bold ':''}${sz}px "${family}", sans-serif`;
+  const meas=sz=>{cx.font=fnt(sz);return Math.max(...lines.map(l=>cx.measureText(l).width))};
+  let mw=meas(S);if(mw>5000){S=Math.floor(S*5000/mw);mw=meas(S)}
+  const lh=Math.round(S*1.25),pad=4,w=Math.ceil(mw)+pad*2,h=lh*lines.length+pad*2;
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');
+  g.font=fnt(S);g.textBaseline='alphabetic';g.fillStyle='#000';
+  lines.forEach((l,i)=>g.fillText(l,pad,pad+lh*i+S));
+  const a=g.getImageData(0,0,w,h).data,v=new Float32Array(w*h);for(let i=0;i<w*h;i++)v[i]=a[i*4+3]/255;
+  // マーチングスクエア(0.5の等高線)
+  const segs=[],adj=new Map(),pts=new Map();
+  const T=(i,j)=>`h${i},${j}`,B=(i,j)=>`h${i},${j+1}`,L=(i,j)=>`v${i},${j}`,R=(i,j)=>`v${i+1},${j}`;
+  const ptOf=id=>{let p=pts.get(id);if(p)return p;const k=id[0],[x,y]=id.slice(1).split(',').map(Number);
+    if(k==='h'){const A=v[y*w+x],Bv=v[y*w+x+1];p={x:x+(.5-A)/(Bv-A),y}}else{const A=v[y*w+x],Bv=v[(y+1)*w+x];p={x,y:y+(.5-A)/(Bv-A)}}pts.set(id,p);return p};
+  const add=(p,q)=>{const n=segs.length;segs.push([p,q]);for(const e of[p,q]){if(!adj.has(e))adj.set(e,[]);adj.get(e).push(n)}};
+  for(let j=0;j<h-1;j++)for(let i=0;i<w-1;i++){
+    const tl=v[j*w+i]>=.5,tr=v[j*w+i+1]>=.5,br=v[(j+1)*w+i+1]>=.5,bl=v[(j+1)*w+i]>=.5;
+    const m=(tl?1:0)|(tr?2:0)|(br?4:0)|(bl?8:0);if(m===0||m===15)continue;
+    switch(m){case 1:case 14:add(L(i,j),T(i,j));break;case 2:case 13:add(T(i,j),R(i,j));break;case 3:case 12:add(L(i,j),R(i,j));break;
+      case 4:case 11:add(R(i,j),B(i,j));break;case 6:case 9:add(T(i,j),B(i,j));break;case 7:case 8:add(L(i,j),B(i,j));break;
+      case 5:add(L(i,j),T(i,j));add(R(i,j),B(i,j));break;case 10:add(T(i,j),R(i,j));add(L(i,j),B(i,j));break}}
+  const used=new Uint8Array(segs.length),loops=[];
+  for(let s0=0;s0<segs.length;s0++){if(used[s0])continue;used[s0]=1;const ids=[segs[s0][0]];let cur=segs[s0][1];
+    while(cur!==segs[s0][0]){ids.push(cur);const nx=(adj.get(cur)||[]).find(k=>!used[k]);if(nx===undefined)break;used[nx]=1;const sg=segs[nx];cur=sg[0]===cur?sg[1]:sg[0]}
+    if(ids.length>=3)loops.push(ids.map(ptOf))}
+  return{loops,w,h,S}}
+function rdpClosed(P,eps){
+  if(P.length<4)return P;let fi=0,fd=-1;for(let i=1;i<P.length;i++){const d=Math.hypot(P[i].x-P[0].x,P[i].y-P[0].y);if(d>fd){fd=d;fi=i}}
+  const rdp=(A)=>{if(A.length<3)return A;const a=A[0],b=A[A.length-1];let md=-1,mi=0;const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy)||1e-9;
+    for(let i=1;i<A.length-1;i++){const d=Math.abs((A[i].x-a.x)*dy-(A[i].y-a.y)*dx)/L;if(d>md){md=d;mi=i}}
+    if(md<=eps)return[a,b];const l=rdp(A.slice(0,mi+1)),r=rdp(A.slice(mi));return l.slice(0,-1).concat(r)};
+  const p1=rdp(P.slice(0,fi+1)),p2=rdp(P.slice(fi).concat([P[0]]));return p1.slice(0,-1).concat(p2.slice(0,-1))}
+function putText(){
+  const text=$('txIn').value;if(!text.trim()){msg('文字を入力してね。');return}
+  const hh=parseFloat($('txH').value);if(!(hh>0)){msg('高さを入力してね。');return}
+  const fam=$('txFont').value.trim()||'sans-serif';
+  let r;try{r=textOutlines(text,fam,$('txBold').checked)}catch(e){msg('文字の輪郭を作れませんでした。');return}
+  if(!r.loops.length){msg('輪郭が取れませんでした。フォント名を確かめてね。');return}
+  const k=hh/r.S,ox=view.cx,oy=view.cy;pushUndo();let n=0;sel.clear();
+  for(const lp of r.loops){const P=rdpClosed(lp,.7);if(P.length<3)continue;
+    const it=addItem(mkPoly(P.map(p=>({x:ox+(p.x-r.w/2)*k,y:oy-(p.y-r.h/2)*k})),true));sel.add(it.id);n++}
+  changed();setTool('select');sel.clear();for(const it of items.slice(-n))sel.add(it.id);render();msg(`文字を置きました(輪郭${n}本)。`)}
+$('bTxPut').addEventListener('click',putText);
+$('bTxFonts').addEventListener('click',async()=>{
+  if(!window.queryLocalFonts){msg('このブラウザでは一覧を取れません。フォント名を直接入力してね。');return}
+  try{const fs=await window.queryLocalFonts();const fam=[...new Set(fs.map(f=>f.family))].sort();
+    $('txFonts').innerHTML=fam.map(f=>`<option value="${f.replace(/"/g,'')}">`).join('');msg(`フォントを${fam.length}種類読み込みました。フォント欄をクリックして選べます。`)}
+  catch(e){msg('一覧の取得が許可されませんでした。フォント名を直接入力してね。')}});
 /* ---------- 入力 ---------- */
 function setTool(t){
   tool=t;dr=null;drag=null;pending=null;hover=null;
@@ -1080,6 +1139,7 @@ new ResizeObserver(resize).observe(cv);
 window.CAD={
   items:()=>items,sel:()=>sel,view,bg,
   add:o=>{pushUndo();const r=addItem(o);changed();return r},
+  putText,
   poly:(pts,closed)=>{pushUndo();const r=addItem(mkPoly(pts,closed));changed();return r},
   ell:(cx,cy,rx,ry,rot,n)=>{pushUndo();const r=addItem({type:'ell',cx,cy,rx,ry,rot:rot||0,n:n||NSEG()});changed();return r},
   arc:(p1,p2,p3)=>{pushUndo();const r=addItem({type:'arc',p1,p2,p3,n:NSEG()});changed();return r},
