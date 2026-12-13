@@ -619,11 +619,11 @@ async function main() {
       const sx = g.x + Math.cos(ang) * r, sz = g.z + Math.sin(ang) * r;
       if (!insideFrame(sx, sz)) continue;
       if (Math.abs(sx) > state.S - 2 || Math.abs(sz) > state.S - 2) continue;
-      const sy = g.y + 2.7 + a * 0.4 + Math.random() * 0.3; // 落下は描かない: 山のすぐ上から
+      const ks = ksOf(state.kind), sy = g.y + 0.6 + (2.1 + a * 0.4 + Math.random() * 0.3) * ks; // 落下は描かない: 山のすぐ上から
       let bad = false;
       for (const c of all) {
         const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz;
-        if (dx * dx + dy * dy + dz * dz < 5.3) { bad = true; break; }
+        if (dx * dx + dy * dy + dz * dz < 5.3 * ks * ks) { bad = true; break; }
       }
       if (bad) continue;
       return spawnClip(sx, sy, sz);
