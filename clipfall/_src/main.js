@@ -294,7 +294,7 @@ async function main() {
     const CS = 3, top = new Map(), key = (x, z) => Math.floor(x / CS) * 100003 + Math.floor(z / CS);
     for (const c of all) { const k = key(c.x, c.z); const t = top.get(k); if (t === undefined || c.y > t) top.set(k, c.y); }
     for (const c of all) {
-      if (c.fx || c.speed > 2) continue;
+      if (c.fx || c.speed > 1.5 || performance.now() - c.t0 < 2000) continue;
       const t = top.get(key(c.x, c.z));
       if (t - c.y > 3 + 2 * (KINDS[c.kind].rad * c.sc)) { c.fx = true; c.body.setBodyType(RAPIER.RigidBodyType.Fixed, true); }
     }
@@ -653,7 +653,7 @@ async function main() {
         const sy = base + h * 0.45 * ks + Math.random() * 0.3 * ks;
         let bad = false;
         for (const c of near) { const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz; if (dx * dx + dy * dy + dz * dz < thr) { bad = true; break; } }
-        if (!bad) return spawnClip(sx, sy, sz);
+        if (!bad) { unfixNear(sx, sy, sz, 4 * ks + 3); return spawnClip(sx, sy, sz); }
       }
     }
     return false;
@@ -968,19 +968,14 @@ async function main() {
     toast('外す前の状態に戻しました。');
   });
   $('shakeBtn').addEventListener('click', () => {
-    touchAct(); unfixAll();
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
-    const f = state.frame;
-    if (!f || f.gone || f.carried || f.lifting || f.shake) { toast(f && (f.gone || f.carried) ? '持ち上げ始めたあとは使えません。' : 'いまは使えません。'); return; }
-    const Sx = f.S, H = state.wallH, cy = H + 0.02 + 1.5;
-    const blade = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(-Sx - 1, cy, 0));
-    world.createCollider(RAPIER.ColliderDesc.cuboid(0.4, 1.5, Sx).setFriction(0.2), blade);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.8, 3, Sx * 2), new THREE.MeshStandardMaterial({ color: 0xcfd6de, metalness: 0.6, roughness: 0.35 }));
-    mesh.position.set(-Sx - 1, cy, 0); scene.add(mesh);
-    f.shake = { t: 0, phase: 0, bx: -Sx - 1, cy, S: Sx, blade, mesh };
-    makeWalls(f);
-    $('shakeBtn').disabled = true;
-    for (const c of all) c.body.wakeUp();
+    // すりきる: 枠の高さを超えているアイテムを、動かさずにその場で取り除く
+    const f = state.frame, H = state.wallH;
+    if (f && (f.lifting || f.carried || f.gone)) { toast(f.gone || f.carried ? '持ち上げ始めたあとは使えません。' : 'いまは使えません。'); return; }
+    let n = 0;
+    for (const c of all.slice()) { if (c.body.translation().y > H) { removeClip(c); n++; } }
+    state.dirtyAll = true;
+    toast(n ? `枠の高さを超えた${n}個を取り除きました。` : '枠の高さを超えているものはありません。');
   });
   $('liftBtn').addEventListener('click', () => {
     touchAct(); unfixAll();
