@@ -6,8 +6,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { parseDXF, linkChains, faceLoops, bboxOf, sampleDXF } from './dxf.js';
 
 const $ = (id) => document.getElementById(id);
-const MAX_CLIPS = 4000;
-const CAP = 4000; // 色ごとのインスタンス上限
+const MAX_CLIPS = Infinity; // 個数の上限なし
+const CAP = 30000; // 色ごとのインスタンス上限
 const PHYS_DT = 1 / 120;
 
 async function main() {
@@ -691,17 +691,17 @@ async function main() {
     filling = true;
     const A = cells.length * step * step; // 埋める面積の目安
     const t0 = performance.now();
-    const MAXR = 10;
+    const MAXR = 60;
     let round = 0, top = 0;
     // 実際に落ち着いた山の密度を測って、足りない高さぶんの個数を決める(1回で足りなければ繰り返す)
     for (; round < MAXR && all.length < MAX_CLIPS; round++) {
       top = pileTopP(0.97);
       if (round > 0 && top >= H - 0.2) break;
-      if (performance.now() - t0 > 30000) break;
+      if (performance.now() - t0 > 90000) break;
       let rho = 0.08 / Math.pow(ksOf(state.kind), 3); // 1cm^3あたりの個数(最初の目安。2回目以降は実測)
       if (all.length > 20) rho = Math.min(0.5 / Math.pow(ksOf(state.kind), 3), all.length / (A * Math.max(pileTopP(0.9) + 0.5, 1)));
       let n = Math.ceil(rho * A * Math.max(H - (round ? top : 0), 0.5) * (round ? 1.1 : 1.0));
-      n = Math.min(n, MAX_CLIPS - all.length);
+      n = Math.min(n, 2500);
       toast(`埋めています… ${round + 1}回目(${all.length}個 / 高さ ${top.toFixed(1)}/${H} cm)`);
       await new Promise((r) => setTimeout(r, 30));
       const layers = Math.ceil(n / cells.length);
@@ -724,7 +724,7 @@ async function main() {
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
     state.dirtyAll = true;
     filling = false;
-    const lim = all.length >= MAX_CLIPS - 5 ? `・上限${MAX_CLIPS}個に達したので途中まで` : '';
+    const lim = (round >= MAXR || performance.now() - t0 > 90000) ? '・時間がかかりすぎたので途中まで' : '';
     toast(`枠の高さまで埋めました${lim}(${all.length}個・${round}回で・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
   }
   $('fillBtn').addEventListener('click', () => { if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } setTimeout(fillInstant, 40); });
