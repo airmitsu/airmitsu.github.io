@@ -619,7 +619,7 @@ async function main() {
       const sx = g.x + Math.cos(ang) * r, sz = g.z + Math.sin(ang) * r;
       if (!insideFrame(sx, sz)) continue;
       if (Math.abs(sx) > state.S - 2 || Math.abs(sz) > state.S - 2) continue;
-      const ks = ksOf(state.kind), sy = g.y + KINDS[state.kind].rad * ks + 0.3 + a * 0.4 * ks + Math.random() * 0.3; // 落下は描かない: 山のすぐ上から
+      const ks = Math.max(0.15, KINDS[state.kind].rad * ksOf(state.kind) / 1.75), sy = g.y + KINDS[state.kind].rad * ks + 0.3 + a * 0.4 * ks + Math.random() * 0.3; // 落下は描かない: 山のすぐ上から
       let bad = false;
       for (const c of all) {
         const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz;
