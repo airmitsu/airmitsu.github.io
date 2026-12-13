@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>本の自動撮影 v0.17</title>
+<title>本の自動撮影 v0.18</title>
 <meta name="theme-color" content="#1c1c1e">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -50,7 +50,7 @@ small{color:#aaa}
 <button id="bQuit" class="r">終了</button>
 </div>
 <div id="mSet" class="modal"><div class="pan">
-<div class="row"><b>設定 v0.17</b><button class="cl g">閉じる</button></div>
+<div class="row"><b>設定 v0.18</b><button class="cl g">閉じる</button></div>
 <div id="meter"><i id="mf"></i><i id="mkB"></i><i id="mkS"></i></div>
 <small>緑=いまの動き / 赤線=動き検知 / 黄線=静止の幅 (現在 <span id="dv">-</span>)</small>
 
@@ -138,7 +138,7 @@ ov.onpointermove=e=>{
 ov.onpointerup=ov.onpointercancel=()=>{if(drag){drag=null;saveFrame()}};
 function solve(A,b){const n=8;for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}const x=Array(n);for(let i=n-1;i>=0;i--){let s=b[i];for(let c=i+1;c<n;c++)s-=A[i][c]*x[c];x[i]=s/A[i][i]}return x}
 function homography(W,H,q){const d=[[0,0],[W,0],[W,H],[0,H]],A=[],b=[];for(let i=0;i<4;i++){const[x,y]=d[i],[u,v]=q[i];A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v)}return solve(A,b)}
-let retakeTarget=null;
+let retakeTarget=null,encQ=Promise.resolve();
 function frameOK(){const [sw,sh]=srcSize();return corners&&sw&&Math.abs(corners.h*sw/corners.w-sh)<=sh*0.03}
 const blobOf=(c,q)=>new Promise(r=>c.toBlob(r,'image/jpeg',q));
 async function thumbOf(c,w){const t=document.createElement('canvas');t.width=Math.min(w,c.width);t.height=Math.round(c.height*t.width/c.width);t.getContext('2d').drawImage(c,0,0,t.width,t.height);return blobOf(t,0.8)}
@@ -146,24 +146,22 @@ function freePages(s){if(s.pages)s.pages.forEach(p=>{if(p.url)URL.revokeObjectUR
 function freeSp(s){URL.revokeObjectURL(s.url);freePages(s)}
 function mark(s){s.dirty=true;s.ver=(s.ver||0)+1}
 function addSpread(d,rt){
- const s={id:0,raw:d.raw,thumb:d.thumb,frame:d.frame,bind:d.bind,pages:null,savedRaw:false,url:URL.createObjectURL(d.thumb)};mark(s);
+ const s={id:0,raw:d.raw||null,thumb:d.thumb||null,frame:d.frame,bind:d.bind,pages:null,savedRaw:false,url:d.thumb?URL.createObjectURL(d.thumb):'',ready:d.ready||Promise.resolve()};mark(s);
  const i=rt?sps.indexOf(rt):-1;
  if(i>=0){s.id=sps[i].id;freeSp(sps[i]);sps[i]=s}else{s.id=++idN;sps.push(s)}
  renderGal();return s}
 function capture(){
- if(!corners||busy)return;
+ if(!corners)return;
  if(!frameOK()){st.textContent='画像の向きや比率が変わりました。枠を合わせ直してください';return}
  const [sw,sh]=srcSize(),c=document.createElement('canvas');c.width=sw;c.height=sh;
  c.getContext('2d').drawImage(srcEl(),0,0,sw,sh);
  $('flash').style.opacity=.8;setTimeout(()=>$('flash').style.opacity=0,120);
  try{navigator.vibrate(60)}catch(_){}
  const rt=retakeTarget;retakeTarget=null;const fr={p:corners.p.map(p=>[p[0],p[1]]),w:corners.w,h:corners.h},bind=$('bind').value;
- busy=true;st.textContent='保存中…';const t0=performance.now();
- Promise.all([blobOf(c,0.92),thumbOf(c,480)]).then(([raw,thumb])=>{
-  const t1=performance.now();addSpread({raw,thumb,frame:fr,bind},rt);busy=false;
-  st.textContent=sps.length+'見開きを取得'+(auto?'。次をめくってください':'');
-  persist().then(()=>{const t2=performance.now();st.textContent=sps.length+'見開きを保存'+(auto?'。次をめくってください':'')+'(変換'+((t1-t0)/1000).toFixed(1)+'秒・保存'+((t2-t1)/1000).toFixed(1)+'秒)'});
- }).catch(e=>{busy=false;st.textContent='保存に失敗: '+e.message});
+ const s=addSpread({frame:fr,bind,ready:null},rt);
+ st.textContent=sps.length+'見開き'+(auto?'。次をめくってください':'');
+ s.ready=encQ=encQ.then(async()=>{try{const[raw,thumb]=await Promise.all([blobOf(c,0.92),thumbOf(c,480)]);s.raw=raw;s.thumb=thumb;s.url=URL.createObjectURL(thumb);mark(s);renderGal()}catch(e){st.textContent='保存に失敗: '+e.message}});
+ s.ready.then(()=>persist());
 }
 function lsq(xs,ys,deg){
  const n=deg+1,A=Array.from({length:n},()=>Array(n).fill(0)),b=Array(n).fill(0);
@@ -171,7 +169,7 @@ function lsq(xs,ys,deg){
  for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}
  const x=Array(n);for(let i=n-1;i>=0;i--){let t=b[i];for(let c=i+1;c<n;c++)t-=A[i][c]*x[c];x[i]=t/A[i][i]}return x}
 const pev=(co,x)=>{let r=0;for(let i=co.length-1;i>=0;i--)r=r*x+co[i];return r};
-// ===== v0.17 縁ベースのページごと補正 =====
+// ===== v0.18 縁ベースのページごと補正 =====
 const DSW=1288,BAND=70;
 function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 function ransac(xs,ys,deg,tol,seed){
@@ -320,7 +318,7 @@ let idN=0,dbp=null,removedIds=[],pq=Promise.resolve();
 function idb(){return dbp||(dbp=new Promise((res,rej)=>{const r=indexedDB.open('autocapture2',1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('sps',{keyPath:'id'});d.createObjectStore('raws',{keyPath:'id'});d.createObjectStore('meta',{keyPath:'k'})};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))}
 const idbDone=t=>new Promise((r,j)=>{t.oncomplete=r;t.onerror=()=>j(t.error);t.onabort=()=>j(t.error)});
 function persist(){return pq=pq.then(async()=>{
- try{const d=await idb(),t=d.transaction(['sps','raws','meta'],'readwrite'),a=t.objectStore('sps'),r=t.objectStore('raws'),m=t.objectStore('meta');
+ try{await Promise.all(sps.map(s=>s.ready));sps=sps.filter(s=>s.raw);const d=await idb(),t=d.transaction(['sps','raws','meta'],'readwrite'),a=t.objectStore('sps'),r=t.objectStore('raws'),m=t.objectStore('meta');
   const rm=removedIds;removedIds=[];rm.forEach(id=>{a.delete(id);r.delete(id)});
   const snap=sps.map(s=>({s,raw:!s.savedRaw,dirty:s.dirty,ver:s.ver}));
   snap.forEach(x=>{const s=x.s;if(x.raw)r.put({id:s.id,blob:s.raw});if(x.dirty)a.put({id:s.id,thumb:s.thumb,frame:s.frame,bind:s.bind,pages:s.pages&&s.pages.map(({url,...q})=>q)})});
@@ -339,6 +337,7 @@ async function restore(){
  }catch(e){console.error(e)}}
 // ---- 補正(1見開き → 左右2ページ) ----
 async function correctSpread(s,flat){
+ await s.ready;
  const bm=await createImageBitmap(s.raw),sw0=bm.width,sh0=bm.height,c0=document.createElement('canvas');c0.width=sw0;c0.height=sh0;c0.getContext('2d').drawImage(bm,0,0);if(bm.close)bm.close();
  const cr=s.frame,k0=sw0/cr.w;
  const rs=rotateSrc(c0,sw0,sh0,cr.p.map(p=>[p[0]*k0,p[1]*k0]),0);
@@ -394,7 +393,7 @@ function renderGal(){
  const vis=$('mGal').style.display==='flex',g=$('gal');if(vis)g.innerHTML='';
  if(vis)sps.forEach((s,i)=>{
   const n=i+1,sel=retakeTarget===s;
-  const mk=(url,label,tip)=>{const d=document.createElement('div');d.className='th'+(sel?' sel':'');d.innerHTML='<img loading="lazy" src="'+url+'"><b>'+label+'</b>';if(tip)d.title=tip;
+  const mk=(url,label,tip)=>{const d=document.createElement('div');d.className='th'+(sel?' sel':'');d.innerHTML=(url?'<img loading="lazy" src="'+url+'">':'<div style="height:80px"></div>')+'<b>'+label+'</b>';if(tip)d.title=tip;
    const x=document.createElement('button');x.textContent='×';x.onclick=()=>{if(!confirm('この見開き(元画像も)を削除します。よいですか?'))return;if(retakeTarget===s)retakeTarget=null;freeSp(s);removedIds.push(s.id);sps.splice(sps.indexOf(s),1);renderGal();persist()};d.appendChild(x);
    const rt=document.createElement('button');rt.className='rt';rt.textContent=sel?'取消':'撮り直し';
    rt.onclick=()=>{if(sel){retakeTarget=null;st.textContent='撮り直しを取り消しました';renderGal();return}if(mode==='none'||!corners){st.textContent='先にカメラを開始してください';return}retakeTarget=s;renderGal();closeAll();if(!auto)st.textContent=n+'見開き目を撮り直し: 撮影ボタンで差し替え';else{armed=false;stillSince=0;st.textContent=n+'見開き目を撮り直し: 本をめくって静止すると差し替え'}};
@@ -510,7 +509,7 @@ async function unzip(blob){
  return out}
 function saveBlob(b,name){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 $('bRaw').onclick=async()=>{
- if(!sps.length)return;st.textContent='元画像をまとめています…';
+ if(!sps.length)return;st.textContent='元画像をまとめています…';await Promise.all(sps.map(s=>s.ready));
  const files=[],meta=[];let i=0;
  for(const s of sps){i++;const name='raw_'+String(i).padStart(3,'0')+'.jpg',u=new Uint8Array(await s.raw.arrayBuffer());files.push({name,blob:s.raw,size:u.length,crc:crc32(u)});meta.push({file:name,n:i,bind:s.bind,frame:s.frame})}
  const js=new Blob([JSON.stringify({app:'AutoCapture',version:1,spreads:meta},null,1)]),ju=new Uint8Array(await js.arrayBuffer());files.push({name:'book.json',blob:js,size:ju.length,crc:crc32(ju)});
