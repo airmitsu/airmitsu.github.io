@@ -811,6 +811,7 @@ async function main() {
       if (state.mode === 'throw') {
         // タップ1回で、指定した数だけ投入する(押し続けない)
         const n = Math.max(1, Math.min(300, parseInt($('tapN').value) || 1));
+        if (all.length >= MAX_CLIPS) { toast(`アイテムが上限の${MAX_CLIPS}個に達しています。`); return; }
         state.taps.push({ left: n, tries: n * 10, x: e.clientX, y: e.clientY, R: Math.max(spreadCm(), 1.1 * Math.sqrt(n)) });
       } else {
         state.holding = true;
@@ -1221,6 +1222,7 @@ async function main() {
       let budget = 8;
       const T = state.taps[0];
       while (budget-- > 0 && T.left > 0 && T.tries > 0) { T.tries--; if (throwStep(T.x, T.y, T.R)) T.left--; }
+      if (all.length >= MAX_CLIPS && T.left > 0) toast(`上限の${MAX_CLIPS}個に達したので、ここまでです。`);
       if (T.left <= 0 || T.tries <= 0) state.taps.shift();
     }
     if (state.holding && state.mode === 'remove') {
