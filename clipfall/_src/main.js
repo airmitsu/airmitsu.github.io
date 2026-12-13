@@ -652,8 +652,8 @@ async function main() {
       let ix = Math.floor(g.x / cs), iz = Math.floor(g.z / cs);
       if (!ok(ix, iz)) { let best = null; for (let r = 1; r < 14 && !best; r++) for (let dx = -r; dx <= r && !best; dx++) for (let dz = -r; dz <= r; dz++) if ((Math.abs(dx) === r || Math.abs(dz) === r) && ok(ix + dx, iz + dz)) { best = [ix + dx, iz + dz]; break; } if (!best) return; [ix, iz] = best; }
       for (let st = 0; st < 400; st++) {
-        const h = H0(ix, iz); let bh = h - inc * 0.6, cand = [];
-        for (const [dx, dz] of NB) { const jx = ix + dx, jz = iz + dz; if (!ok(jx, jz)) continue; const hh = H0(jx, jz); if (hh < bh - 1e-9) { bh = hh; cand = [[jx, jz]]; } else if (hh <= bh + 1e-9 && hh < h - inc * 0.6) cand.push([jx, jz]); }
+        const h = H0(ix, iz); let bh = h - 0.5 * ks, cand = [];
+        for (const [dx, dz] of NB) { const jx = ix + dx, jz = iz + dz; if (!ok(jx, jz)) continue; const hh = H0(jx, jz); if (hh < bh - 1e-9) { bh = hh; cand = [[jx, jz]]; } else if (hh <= bh + 1e-9 && hh < h - 0.5 * ks) cand.push([jx, jz]); }
         if (!cand.length) break;
         [ix, iz] = cand[Math.floor(Math.random() * cand.length)];
       }
@@ -665,7 +665,7 @@ async function main() {
         const sy = base + h * 0.45 * ks;
         let bad = false;
         for (const c of near) { const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz; if (dx * dx + dy * dy + dz * dz < thr) { bad = true; break; } }
-        if (!bad) { if (spawnClip(sx, sy, sz)) { hm.set(key(ix, iz), H0(ix, iz) + inc); } break; }
+        if (!bad) { if (spawnClip(sx, sy, sz)) { hm.set(key(ix, iz), Math.max(H0(ix, iz), sy + 0.45 * ks)); } break; }
       }
     }
   }
