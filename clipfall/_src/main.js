@@ -689,31 +689,31 @@ async function main() {
     for (let x = x0 + R * 0.6; x < x1; x += step) for (let z = z0 + R * 0.6; z < z1; z += step) if (inArea(x, z) && inArea(x + R * 0.5, z) && inArea(x - R * 0.5, z) && inArea(x, z + R * 0.5) && inArea(x, z - R * 0.5)) cells.push([x, z]);
     if (!cells.length) { toast('エリアが小さすぎます。'); return; }
     filling = true;
-    const A = cells.length * step * step; // 埋める面積の目安
     const t0 = performance.now();
-    const MAXR = 60;
-    let round = 0, top = 0;
-    // 実際に落ち着いた山の密度を測って、足りない高さぶんの個数を決める(1回で足りなければ繰り返す)
-    for (; round < MAXR && all.length < MAX_CLIPS; round++) {
-      top = pileTopP(0.97);
-      if (round > 0 && top >= H - 0.2) break;
-      if (performance.now() - t0 > 90000) break;
-      let rho = 0.08 / Math.pow(ksOf(state.kind), 3); // 1cm^3あたりの個数(最初の目安。2回目以降は実測)
-      if (all.length > 20) rho = Math.min(0.5 / Math.pow(ksOf(state.kind), 3), all.length / (A * Math.max(pileTopP(0.9) + 0.5, 1)));
-      let n = Math.ceil(rho * A * Math.max(H - (round ? top : 0), 0.5) * (round ? 1.1 : 1.0));
-      n = Math.min(n, 2500);
-      toast(`埋めています… ${round + 1}回目(${all.length}個 / 高さ ${top.toFixed(1)}/${H} cm)`);
-      await new Promise((r) => setTimeout(r, 30));
-      const layers = Math.ceil(n / cells.length);
+    const MAXR = 60, ROUNDCAP = 2500;
+    let round = 0, deficit = cells.length, rate = 1;
+    const cellIdx = (x, z) => Math.floor((x - x0) / step) * 100003 + Math.floor((z - z0) / step);
+    const cellKeys = cells.map(([cx, cz]) => cellIdx(cx, cz));
+    // 各マス(エリアを格子に分けたもの)の高さを測り、足りないマスにだけ積み足す。全マスが枠の高さに届くまで繰り返す
+    for (; round < MAXR; round++) {
+      const topMap = new Map();
+      for (const c of all) { const t = c.body.translation(); const k = cellIdx(t.x, t.z); const v = topMap.get(k); if (v === undefined || t.y > v) topMap.set(k, t.y); }
+      const need = [];
+      cells.forEach((cc, i) => { const tp = topMap.get(cellKeys[i]); const t = tp === undefined ? 0 : tp; if (t < H + R * 0.6) need.push({ i, t }); });
+      deficit = need.length;
+      if (round > 0) { let sumTop = 0; cells.forEach((cc, i) => { sumTop += Math.max(topMap.get(cellKeys[i]) || 0, 0.3); }); rate = all.length / sumTop; }
+      if (!deficit || performance.now() - t0 > 90000) break;
+      need.sort((p, q) => p.t - q.t);
       let placed = 0;
-      for (let li = 0; li < layers && placed < n; li++) {
-        const y = Math.max(top, 0) + R + 0.5 + li * step;
-        const idx = cells.map((_, i) => i).sort(() => Math.random() - 0.5);
-        for (const i of idx) {
-          if (placed >= n) break;
-          const [cx, cz] = cells[i];
-          let okb = null; try { okb = addBody(drawColor(), state.kind, { x: cx + (Math.random() - 0.5) * 0.3, y, z: cz + (Math.random() - 0.5) * 0.3 }, randQuat()); } catch (e) { window.__fe = [String(e), all.length, cx, y, cz, R, cells.length]; throw e; }
-          if (okb) placed++;
+      toast(`埋めています… ${round + 1}回目(${all.length}個・足りないマス ${deficit}/${cells.length})`);
+      await new Promise((r) => setTimeout(r, 0));
+      for (const nd of need) {
+        if (placed >= ROUNDCAP) break;
+        const [cx, cz] = cells[nd.i];
+        const m = round === 0 ? Math.max(2, Math.ceil((H + R * 1.6) / step)) : Math.max(1, Math.ceil(rate * (H + R * 0.6 - nd.t) * 1.1));
+        for (let li = 0; li < m && placed < ROUNDCAP; li++) {
+          const y = nd.t + R + 0.3 + li * step;
+          if (addBody(drawColor(), state.kind, { x: cx + (Math.random() - 0.5) * 0.3, y, z: cz + (Math.random() - 0.5) * 0.3 }, randQuat())) placed++;
           if (placed % 150 === 149) { toast(`埋めています… ${round + 1}回目(置いた ${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
         }
       }
@@ -724,7 +724,7 @@ async function main() {
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
     state.dirtyAll = true;
     filling = false;
-    const lim = (round >= MAXR || performance.now() - t0 > 90000) ? '・時間がかかりすぎたので途中まで' : '';
+    const lim = deficit ? '・時間がかかりすぎたので途中まで' : '';
     toast(`枠の高さまで埋めました${lim}(${all.length}個・${round}回で・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
   }
   $('fillBtn').addEventListener('click', () => { if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } setTimeout(fillInstant, 40); });
