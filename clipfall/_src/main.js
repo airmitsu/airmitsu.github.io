@@ -280,7 +280,28 @@ async function main() {
     if (!entry) return;
     addBody(entry, q.k || 'clip', q.p, q.r, q.s);
   }
+  // 山の奥に埋もれて動かないものは固定扱いにして、物理の計算から外す(何かしたときだけ戻す)
+  function unfixAll() { for (const c of all) if (c.fx) { c.fx = false; c.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); } }
+  function unfixNear(x, y, z, r) {
+    const r2 = r * r;
+    for (const c of all) if (c.fx) { const dx = c.x - x, dy = c.y - y, dz = c.z - z; if (dx * dx + dy * dy + dz * dz < r2) { c.fx = false; c.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); } }
+  }
+  let buryT = 0;
+  function buryStep() {
+    const f = state.frame;
+    if (f && (f.lifting || f.shake || f.carried)) return;
+    if (state.dbg && state.dbg.noBury) return;
+    const CS = 3, top = new Map(), key = (x, z) => Math.floor(x / CS) * 100003 + Math.floor(z / CS);
+    for (const c of all) { const k = key(c.x, c.z); const t = top.get(k); if (t === undefined || c.y > t) top.set(k, c.y); }
+    for (const c of all) {
+      if (c.fx || c.speed > 2) continue;
+      const t = top.get(key(c.x, c.z));
+      if (t - c.y > 3 + 2 * (KINDS[c.kind].rad * c.sc)) { c.fx = true; c.body.setBodyType(RAPIER.RigidBodyType.Fixed, true); }
+    }
+  }
+  let clearing = false;
   function removeClip(c) {
+    if (!clearing) unfixNear(c.x, c.y, c.z, 6 + 2 * KINDS[c.kind].rad * c.sc);
     touchAct();
     const arr = c.arr;
     const last = arr[arr.length - 1];
@@ -291,7 +312,9 @@ async function main() {
     world.removeRigidBody(c.body);
   }
   function clearClips() {
+    clearing = true;
     for (const c of all.slice()) removeClip(c);
+    clearing = false;
   }
 
   // ---------- 枠 ----------
@@ -357,6 +380,7 @@ async function main() {
   }
   // 壁の作り直し(クリップはそのまま。壁高の変更にも使う)
   function makeWalls(f) {
+    unfixAll();
     touchAct();
     const H = state.wallH, T = 0.3;
     const PH = $('contain').checked && !(f.shake) ? Math.max(H, 100) : H; // 当たり判定の高さ(見た目はH)
@@ -432,6 +456,7 @@ async function main() {
     holeTex.needsUpdate = true;
   }
   function buildFrame(keep) {
+    unfixAll();
     touchAct();
     disposeFrame();
     disposeFloor();
@@ -653,6 +678,7 @@ async function main() {
   let filling = false;
   async function fillInstant() {
     if (filling) return;
+    unfixAll();
     const f = state.frame;
     if (!f || f.gone || f.carried) { toast('いまは埋められません。'); return; }
     if (!f.cut.some((c) => c)) { toast('くりぬきのエリアがありません。'); return; }
@@ -939,7 +965,7 @@ async function main() {
     toast('外す前の状態に戻しました。');
   });
   $('shakeBtn').addEventListener('click', () => {
-    touchAct();
+    touchAct(); unfixAll();
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
     if (!f || f.gone || f.carried || f.lifting || f.shake) { toast(f && (f.gone || f.carried) ? '持ち上げ始めたあとは使えません。' : 'いまは使えません。'); return; }
@@ -954,7 +980,7 @@ async function main() {
     for (const c of all) c.body.wakeUp();
   });
   $('liftBtn').addEventListener('click', () => {
-    touchAct();
+    touchAct(); unfixAll();
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
     if (!f || f.gone || f.shake) return;
@@ -1163,6 +1189,7 @@ async function main() {
   }
   const liftDoneText = (w, p) => (w && p ? '枠と容器の底板は外れました' : w ? '枠は外れました' : '容器の底板は外れました');
   function finishLift(f, w, p) {
+    unfixAll();
     touchAct();
     if (w && f.body) { world.removeRigidBody(f.body); f.body = null; f.group.visible = f.holeGroup.visible = false; }
     if (p && f.pbody) { world.removeRigidBody(f.pbody); f.pbody = null; f.plateGroup.visible = false; }
@@ -1206,6 +1233,7 @@ async function main() {
       const fr = idleMs > 0 && t0 - state.act > idleMs;
       if (fr && !state.frozen) { for (const c of all) { c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); } state.frozen = true; }
       if (fr) acc = 0;
+      else if (t0 - buryT > 500) { buryT = t0; buryStep(); }
     }
     while (acc >= PHYS_DT && n < (lf ? 20 : 3) && (!lf || performance.now() - t0 < 30)) { stepPhysics(); acc -= PHYS_DT; n++; }
     if (acc > PHYS_DT) acc = 0;
