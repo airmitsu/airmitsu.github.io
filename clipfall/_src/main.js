@@ -635,6 +635,38 @@ async function main() {
     }
     return { x, y, z };
   }
+  function heapThrow(px, py, n) {
+    const g = pointerGround(false, px, py);
+    if (!g) return;
+    const ks = Math.max(0.15, KINDS[state.kind].rad * ksOf(state.kind) / 1.75), thr = 5.3 * ks * ks;
+    const cs = 2.8 * ks, key = (ix, iz) => ix * 100003 + iz;
+    const hm = new Map();
+    for (const c of all) { const k = key(Math.floor(c.x / cs), Math.floor(c.z / cs)); const h = c.y + 0.3 * ks; if (h > (hm.get(k) || 0)) hm.set(k, h); }
+    const H0 = (ix, iz) => hm.get(key(ix, iz)) || 0;
+    const ok = (ix, iz) => { const x = (ix + 0.5) * cs, z = (iz + 0.5) * cs; return insideFrame(x, z) && Math.abs(x) <= state.S - 2 && Math.abs(z) <= state.S - 2; };
+    const inc = 1 / (0.5 / (ks * ks * ks) * cs * cs); // 1個で上がる高さの目安
+    const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    for (let i = 0; i < n; i++) {
+      let ix = Math.floor(g.x / cs), iz = Math.floor(g.z / cs);
+      if (!ok(ix, iz)) { let best = null; for (let r = 1; r < 6 && !best; r++) for (const [dx, dz] of NB) if (ok(ix + dx * r, iz + dz * r)) { best = [ix + dx * r, iz + dz * r]; break; } if (!best) return; [ix, iz] = best; }
+      for (let st = 0; st < 400; st++) {
+        const h = H0(ix, iz); let bh = h - inc * 0.6, cand = [];
+        for (const [dx, dz] of NB) { const jx = ix + dx, jz = iz + dz; if (!ok(jx, jz)) continue; const hh = H0(jx, jz); if (hh < bh - 1e-9) { bh = hh; cand = [[jx, jz]]; } else if (hh <= bh + 1e-9 && hh < h - inc * 0.6) cand.push([jx, jz]); }
+        if (!cand.length) break;
+        [ix, iz] = cand[Math.floor(Math.random() * cand.length)];
+      }
+      const sx = (ix + 0.2 + Math.random() * 0.6) * cs, sz = (iz + 0.2 + Math.random() * 0.6) * cs;
+      const near = [];
+      for (const c of all) { const dx = c.x - sx, dz = c.z - sz; if (dx * dx + dz * dz < thr) near.push(c); }
+      const base = H0(ix, iz) + 0.6 + 0.8 * ks;
+      for (let h = 0; h < 120; h++) {
+        const sy = base + h * 0.45 * ks;
+        let bad = false;
+        for (const c of near) { const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz; if (dx * dx + dy * dy + dz * dz < thr) { bad = true; break; } }
+        if (!bad) { unfixNear(sx, sy, sz, 4 * ks + 3); if (spawnClip(sx, sy, sz)) { hm.set(key(ix, iz), H0(ix, iz) + inc); } break; }
+      }
+    }
+  }
   function throwStep(px, py, Rov) {
     const g = pointerGround(false, px, py);
     if (!g) return false;
@@ -841,10 +873,8 @@ async function main() {
         // タップ1回で、指定した数だけ投入する(押し続けない)
         const n = Math.max(1, Math.min(300, parseInt($('tapN').value) || 1));
         if (all.length >= MAX_CLIPS) { toast(`アイテムが上限の${MAX_CLIPS}個に達しています。`); return; }
-        // 落ちる様子は見せず、落ち着いた結果だけを出す
-        const Rt = Math.min(Math.max(spreadCm(), 1.1 * Math.sqrt(n) * itemSize() / 3.5), 3 * spreadCm());
-        let left = n, tries = n * 10;
-        while (left > 0 && tries-- > 0) if (throwStep(e.clientX, e.clientY, Rt)) left--;
+        // 落ちる様子は見せず、落ち着いた結果だけを出す(砂山のように、いちばん低い所へ流れて積もる)
+        heapThrow(e.clientX, e.clientY, n);
         settleNow(2500);
         for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
         state.dirtyAll = true; touchAct();
