@@ -639,19 +639,22 @@ async function main() {
     const g = pointerGround(false, px, py);
     if (!g) return false;
     const R = Rov || spreadCm();
-    for (let a = 0; a < 8; a++) {
+    const ks = Math.max(0.15, KINDS[state.kind].rad * ksOf(state.kind) / 1.75), thr = 5.3 * ks * ks;
+    for (let a = 0; a < 6; a++) {
       const ang = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R;
       const sx = g.x + Math.cos(ang) * r, sz = g.z + Math.sin(ang) * r;
       if (!insideFrame(sx, sz)) continue;
       if (Math.abs(sx) > state.S - 2 || Math.abs(sz) > state.S - 2) continue;
-      const ks = Math.max(0.15, KINDS[state.kind].rad * ksOf(state.kind) / 1.75), sy = g.y + KINDS[state.kind].rad * ks + 0.3 + a * 0.4 * ks + Math.random() * 0.3; // 落下は描かない: 山のすぐ上から
-      let bad = false;
-      for (const c of all) {
-        const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz;
-        if (dx * dx + dy * dy + dz * dz < 5.3 * ks * ks) { bad = true; break; }
+      // 真上の近くにあるものだけ集めて、重ならない高さまで持ち上げて投入する(指定した範囲から外へは広げない)
+      const near = [];
+      for (const c of all) { const dx = c.x - sx, dz = c.z - sz; if (dx * dx + dz * dz < thr) near.push(c); }
+      const base = g.y + 0.6 + 2.1 * ks;
+      for (let h = 0; h < 120; h++) {
+        const sy = base + h * 0.45 * ks + Math.random() * 0.3 * ks;
+        let bad = false;
+        for (const c of near) { const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz; if (dx * dx + dy * dy + dz * dz < thr) { bad = true; break; } }
+        if (!bad) return spawnClip(sx, sy, sz);
       }
-      if (bad) continue;
-      return spawnClip(sx, sy, sz);
     }
     return false;
   }
@@ -838,7 +841,7 @@ async function main() {
         // タップ1回で、指定した数だけ投入する(押し続けない)
         const n = Math.max(1, Math.min(300, parseInt($('tapN').value) || 1));
         if (all.length >= MAX_CLIPS) { toast(`アイテムが上限の${MAX_CLIPS}個に達しています。`); return; }
-        state.taps.push({ left: n, tries: n * 10, x: e.clientX, y: e.clientY, R: Math.max(spreadCm(), 1.1 * Math.sqrt(n)) });
+        state.taps.push({ left: n, tries: n * 10, x: e.clientX, y: e.clientY, R: Math.min(Math.max(spreadCm(), 1.1 * Math.sqrt(n) * itemSize() / 3.5), 3 * spreadCm()) });
       } else {
         state.holding = true;
         canvas.setPointerCapture(e.pointerId);
