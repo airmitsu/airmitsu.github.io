@@ -1,6 +1,6 @@
 // 更新したら VERSION を変える。ネット優先、失敗時はキャッシュ
-var VERSION='receipt-scan-v0.3';
-var FILES=['./','./index.html','./core.js','./app.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./icons/maskable-512.png'];
+var VERSION='receipt-scan-v0.4';
+var FILES=['./','./index.html','./core.js','./opencv.js','./app.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./icons/maskable-512.png'];
 self.addEventListener('install',function(e){e.waitUntil(caches.open(VERSION).then(function(c){return c.addAll(FILES)}).then(function(){return self.skipWaiting()}))});
 // 同じサイトの他アプリのキャッシュは消さない
 self.addEventListener('activate',function(e){e.waitUntil(caches.keys().then(function(ks){return Promise.all(ks.filter(function(k){return k.indexOf('receipt-scan-')===0&&k!==VERSION}).map(function(k){return caches.delete(k)}))}).then(function(){return self.clients.claim()}))});

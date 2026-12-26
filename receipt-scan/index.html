@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#1c1c1e">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>領収書スキャン v0.3</title>
+<title>領収書スキャン v0.4</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>
@@ -46,9 +46,9 @@ input[type=text]{flex:1;min-width:0;font-size:17px;padding:12px;border-radius:10
 <body>
 <section id="shoot" class="on">
   <div class="stage"><div id="camBox"><video id="video" playsinline muted autoplay></video><canvas id="ghost" hidden></canvas><div id="mark" hidden><span>▲ 前の写真（赤い文字を重ねる）</span></div></div></div>
-  <div class="note" id="shootNote">上の端から撮ってください</div>
+  <div class="note" id="shootNote">上の端から撮ってください（紙の左右の端も写す）</div>
   <div id="thumbs"></div>
-  <div id="ver">v0.3</div>
+  <div id="ver">v0.4</div>
   <div id="side">
     <button id="zoom">2倍</button>
     <label class="btn">写真を<br>選ぶ<input type="file" id="pick" accept="image/*" multiple></label>
@@ -64,15 +64,16 @@ input[type=text]{flex:1;min-width:0;font-size:17px;padding:12px;border-radius:10
   <div class="stage"><canvas class="view" id="joinView"></canvas></div>
   <div class="note" id="joinNote"></div>
   <div class="row"><span>大きさ</span><input type="range" id="jScale" min="-150" max="150" value="0"></div>
-  <div class="row"><span>傾き</span><input type="range" id="jRot" min="-100" max="100" value="0"></div>
   <div class="row"><button id="jPrev">前のつなぎ目</button><button id="jNext">次のつなぎ目</button></div>
-  <div class="row"><button id="joinBack">撮影に戻る</button><button id="joinOk" class="main">仮画像を作る</button></div>
+  <div class="row"><button id="joinBack">四隅に戻る</button><button id="joinOk" class="main">これでつなぐ</button></div>
 </section>
 
 <section id="cropSec">
-  <h1>切り出し範囲（四隅の丸を指で動かす）</h1>
+  <h1 id="cropTitle">紙の端の確認</h1>
   <div class="stage"><canvas class="view" id="cropView"></canvas></div>
-  <div class="row"><button id="cropBack">戻る</button><button id="cropAll">全体にする</button><button id="cropOk" class="main">補正する</button></div>
+  <div class="note" id="cropNote"></div>
+  <div class="row"><button id="cropBack">戻る</button><button id="cropAll">写真全体</button><button id="cropOk" class="main">次へ</button></div>
+  <div class="row"><button id="saveShots">撮った写真を保存（不具合の確認用）</button></div>
 </section>
 
 <section id="done">
@@ -82,9 +83,10 @@ input[type=text]{flex:1;min-width:0;font-size:17px;padding:12px;border-radius:10
   <div class="row"><button id="rotL">↺ 左に回転</button><button id="rotR">↻ 右に回転</button></div>
   <div class="row"><input type="text" id="fname"><span>.pdf</span></div>
   <div class="row"><button id="share" class="main">共有・保存</button><button id="dl">ダウンロード</button></div>
-  <div class="row"><button id="doneBack">範囲を直す</button><button id="restart">次の領収書</button></div>
+  <div class="row"><button id="doneBack">つなぎを直す</button><button id="restart">次の領収書</button></div>
 </section>
 <div id="busy">処理中…</div>
+<script src="opencv.js" async></script>
 <script src="core.js"></script>
 <script src="app.js"></script>
 </body>
