@@ -15,127 +15,20 @@ function scaled(src,w,h,max){var k=Math.min(1,max/Math.max(w,h)),c=canvas(Math.r
 function data(c){return c.getContext('2d').getImageData(0,0,c.width,c.height);}
 function toCanvas(img){var c=canvas(img.width,img.height);c.getContext('2d').putImageData(new ImageData(img.data,img.width,img.height),0,0);return c;}
 
-// ---- 撮影 ----
-var video=$('video'), stream=null;
-var zoom=2, digital=2;   // 2倍が初期値: 紙から離して撮れるのでピントが合う
-function startCamera(){
-  if(!navigator.mediaDevices){$('shootNote').textContent='このブラウザではカメラを使えません。「端末のカメラ」から撮ってください';return;}
-  var size={width:{ideal:3840},height:{ideal:2160}};
-  function open(extra){return navigator.mediaDevices.getUserMedia({audio:false,video:Object.assign({},size,extra)});}
-  open({facingMode:'environment'}).then(function(s){
-    // 近くでも自動でレンズが切り替わる複合カメラがあれば使う(主にiPhone)
-    return navigator.mediaDevices.enumerateDevices().then(function(list){
-      var best=list.filter(function(d){return d.kind==='videoinput'&&/トリプル|デュアル広角|Triple|Dual Wide/i.test(d.label)})[0];
-      if(!best||s.getVideoTracks()[0].label===best.label)return s;
-      s.getTracks().forEach(function(t){t.stop()});
-      return open({deviceId:{exact:best.deviceId}}).catch(function(){return open({facingMode:'environment'})});
-    });
-  }).then(function(s){
-    stream=s;video.srcObject=s;video.play();setupTrack();
-  }).catch(function(){$('shootNote').textContent='カメラが使えません。「端末のカメラ」から撮ってください';});
-}
-function track(){return stream&&stream.getVideoTracks()[0];}
-function caps(){var t=track();return t&&t.getCapabilities?t.getCapabilities():{};}
-function setupTrack(){
-  var c=caps();
-  if(c.focusMode&&c.focusMode.indexOf('continuous')>=0)track().applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(function(){});
-  setZoom(zoom);
-}
-function setZoom(z){
-  zoom=z;var c=caps(),min=c.zoom?c.zoom.min:1;
-  // 複合カメラは最小値が「超広角」なので、その値を基準に広角の2倍を指定する
-  var lens=/トリプル|デュアル広角|Triple|Dual Wide/i.test((track()||{}).label||'')?2:1;
-  var target=Math.max(min,z*lens);
-  function soft(){digital=z;apply();}
-  function apply(){video.style.transform='scale('+digital+')';$('zoom').textContent=z+'倍';}
-  if(c.zoom&&c.zoom.max>=target){track().applyConstraints({advanced:[{zoom:target}]}).then(function(){digital=1;apply();},soft);}
-  else soft();
-}
-$('zoom').onclick=function(){setZoom(zoom===2?1:2);};
-// 映像の縦横比に合わせて枠を決める(見えている範囲=撮れる範囲)
-function fit(){
-  var box=$('camBox'),st=box.parentNode,w=video.videoWidth,h=video.videoHeight;
-  if(!w)return;var k=Math.min(st.clientWidth/w,st.clientHeight/h);
-  box.style.width=w*k+'px';box.style.height=h*k+'px';drawGhost();
-}
-video.addEventListener('loadedmetadata',fit);video.addEventListener('resize',fit);addEventListener('resize',fit);
-function drawGhost(){
-  var g=$('ghost'),p=shots[shots.length-1];
-  var mark=$('mark');
-  if(!p||!video.videoWidth){g.hidden=mark.hidden=true;return;}
-  mark.hidden=false;mark.style.top=(g.parentNode.clientHeight*0.3)+'px';
-  // 前の写真の下30%を画面の上に重ねる。文字だけを赤くして、今の映像の黒い文字と区別する
-  var h=Math.round(p.height*0.3),w=p.width;g.width=w;g.height=h;
-  var x=g.getContext('2d');x.drawImage(p,0,p.height-h,w,h,0,0,w,h);
-  var img=x.getImageData(0,0,w,h),d=img.data;
-  var sm=canvas(Math.max(1,w>>5),Math.max(1,h>>5));sm.getContext('2d').drawImage(g,0,0,sm.width,sm.height);
-  var big=canvas(w,h);big.getContext('2d').drawImage(sm,0,0,w,h);
-  var bg=data(big).data;
-  for(var i=0;i<d.length;i+=4){
-    var ink=(bg[i]+bg[i+1]+bg[i+2]-d[i]-d[i+1]-d[i+2])/3>18;
-    d[i]=ink?255:255;d[i+1]=ink?20:214;d[i+2]=ink?20:10;d[i+3]=ink?215:45;
-  }
-  x.putImageData(img,0,0);
-  g.hidden=false;
-}
+// ---- 撮影(端末の標準カメラで1枚ずつ) ----
 function refresh(){
   var t=$('thumbs');t.innerHTML='';
-  shots.forEach(function(c){var i=new Image();i.src=scaled(c,c.width,c.height,160).toDataURL('image/jpeg',0.7);t.appendChild(i);});
+  shots.forEach(function(c,n){
+    var f=document.createElement('figure'),i=new Image();i.src=scaled(c,c.width,c.height,320).toDataURL('image/jpeg',0.7);
+    f.appendChild(i);f.appendChild(document.createTextNode((n+1)+'枚目'));t.appendChild(f);
+  });
   t.scrollTop=t.scrollHeight;
   $('undo').disabled=$('next').disabled=!shots.length;
-  $('shootNote').textContent=shots.length?shots.length+'枚。赤い文字を、映っている文字に重ねて撮る':'上の端から撮る。紙の左右の端も写す';
-  drawGhost();
+  $('shotLabel').textContent=shots.length?'続きを撮る':'撮る';
+  $('shootNote').textContent=shots.length?'前の写真の下の方が、次の写真の上に入るように':'';
 }
-function add(src,w,h,how){var c=scaled(src,w,h,MAXSIDE);c.info=(how||'端末のカメラ')+' '+w+'×'+h;shots.push(c);refresh();}
-// 今の映像(拡大分を切り抜いた画面と同じ範囲)
-function grabFrame(){
-  var w=Math.round(video.videoWidth/digital),h=Math.round(video.videoHeight/digital),c=canvas(w,h);
-  c.getContext('2d').drawImage(video,(video.videoWidth-w)/2,(video.videoHeight-h)/2,w,h,0,0,w,h);
-  return c;
-}
-function sharpness(c){
-  var w=Math.min(400,c.width),h=Math.min(400,c.height),d=c.getContext('2d').getImageData((c.width-w)/2,(c.height-h)/2,w,h).data,s=0;
-  for(var i=0;i<d.length-8;i+=4){var v=d[i+1]-d[i+5];s+=v*v;}
-  return s;
-}
-// ピントを合わせて写真を撮れる端末(主にAndroid)は写真撮影、それ以外は映像から一番くっきりしたコマを使う
-function burst(done){
-  var best=null,score=-1,n=0;
-  (function step(){
-    var c=grabFrame(),v=sharpness(c);if(v>score){score=v;best=c;}
-    if(++n<8)setTimeout(step,90);else done(best,'映像');
-  })();
-}
-// サイズを指定しないと小さい写真になる端末(iPhoneなど)があるので、最大サイズを指定する。
-// 写真が映像より小さい場合は映像のコマを使う
-function still(done){
-  if(!window.ImageCapture)return burst(done);
-  var fell=false,timer=setTimeout(function(){fell=true;burst(done)},6000),ic;
-  function fallback(){if(!fell){fell=true;clearTimeout(timer);burst(done);}}
-  try{ic=new ImageCapture(track());}catch(e){return fallback();}
-  var caps=ic.getPhotoCapabilities?ic.getPhotoCapabilities().catch(function(){return null}):Promise.resolve(null);
-  caps.then(function(c){
-    var o={};
-    if(c&&c.imageWidth&&c.imageHeight&&c.imageWidth.max)o={imageWidth:c.imageWidth.max,imageHeight:c.imageHeight.max};
-    return ic.takePhoto(o).catch(function(){return ic.takePhoto()});
-  }).then(function(b){return createImageBitmap(b,{imageOrientation:'from-image'})}).then(function(bm){
-    if(fell)return;
-    // 画面に映っていた範囲と同じ形・倍率に切り抜く
-    var asp=video.videoWidth/video.videoHeight,w=bm.width,h=bm.height;
-    if((w>h)!==(asp>1))return fallback();
-    if(w/h>asp)w=h*asp;else h=w/asp;
-    if(w*h<video.videoWidth*video.videoHeight)return fallback();
-    clearTimeout(timer);
-    w=Math.round(w/digital);h=Math.round(h/digital);
-    var c=canvas(w,h);c.getContext('2d').drawImage(bm,(bm.width-w)/2,(bm.height-h)/2,w,h,0,0,w,h);done(c,'写真');
-  }).catch(fallback);
-}
-$('shutter').onclick=function(){
-  if(!video.videoWidth)return;
-  var btn=this;btn.disabled=true;
-  still(function(c,how){btn.disabled=false;add(c,c.width,c.height,how);});
-};
-$('undo').onclick=function(){shots.pop();quads.length=Math.min(quads.length,shots.length);refresh();};
+function add(src,w,h){var c=scaled(src,w,h,MAXSIDE);c.info=w+'×'+h;shots.push(c);quads.length=found.length=shots.length-1;refresh();}
+$('undo').onclick=function(){shots.pop();quads.length=found.length=Math.min(quads.length,shots.length);refresh();};
 function load(files){
   var list=Array.prototype.slice.call(files);
   (function step(){
@@ -159,18 +52,19 @@ function ready(fn){
     setTimeout(wait,100);
   })();
 }
-var cv_=$('cropView'),view=null,grab=-1,ck=1,pad=30,qi=0,found=[];
+var cv_=$('cropView'),view=null,grab=-1,ck=1,pad=30,qi=0,found=[],queue=[];
+// 紙の端を自動で探す
+function detect(i){
+  if(quads[i])return;
+  var v=shots[i],small=scaled(v,v.width,v.height,700),k=v.width/small.width,r=Core.paperQuad(data(small));
+  quads[i]=r.quad.map(function(p){return [Math.min(v.width-1,p[0]*k),Math.min(v.height-1,p[1]*k)]});
+  found[i]=r.found;
+}
 function openQuad(i){
-  qi=i;view=shots[i];
-  if(!quads[i]){
-    var small=scaled(view,view.width,view.height,700),k=view.width/small.width,r=Core.paperQuad(data(small));
-    quads[i]=r.quad.map(function(p){return [Math.min(view.width-1,p[0]*k),Math.min(view.height-1,p[1]*k)]});
-    found[i]=r.found;
-  }
+  qi=i;view=shots[i];detect(i);
   show('cropSec');
   $('cropTitle').textContent='紙の端の確認 '+(i+1)+'/'+shots.length;
-  $('cropNote').textContent=found[i]?'黄色の枠を、紙の左右の端にぴったり合わせる':'⚠ 紙の端が見つかりません。四隅の丸を紙の角に合わせてください';
-  $('cropNote').textContent+='（'+view.info+'）';
+  $('cropNote').textContent=(found[i]?'黄色の枠を、紙の左右の端にぴったり合わせる':'⚠ 紙の端が見つかりません。四隅の丸を紙の角に合わせてください')+'（'+view.info+'）';
   drawCrop();
 }
 function drawCrop(){
@@ -200,12 +94,20 @@ cv_.onpointermove=function(e){
 };
 cv_.onpointerup=cv_.onpointercancel=function(){grab=-1;drawCrop();};
 $('cropAll').onclick=function(){quads[qi]=[[0,0],[view.width-1,0],[view.width-1,view.height-1],[0,view.height-1]];drawCrop();};
-$('cropBack').onclick=function(){if(qi)openQuad(qi-1);else{show('shoot');fit();}};
+// queue: 端が見つからなかった写真だけを順に直す。空なら全部の写真を順に確認
+$('cropBack').onclick=function(){if(!queue.length&&qi)openQuad(qi-1);else{queue=[];show('shoot');}};
 $('cropOk').onclick=function(){
-  if(qi<shots.length-1){openQuad(qi+1);return;}
+  if(queue.length){queue.shift();if(queue.length){openQuad(queue[0]);return;}}
+  else if(qi<shots.length-1){openQuad(qi+1);return;}
   busy(buildJoints);
 };
-$('next').onclick=function(){ready(function(){openQuad(0);});};
+// まず自動で補正してつなぐ。だめな所があれば直す画面へ
+$('next').onclick=function(){ready(function(){
+  shots.forEach(function(c,i){detect(i)});
+  queue=[];shots.forEach(function(c,i){if(!found[i])queue.push(i)});
+  if(queue.length){openQuad(queue[0]);return;}
+  buildJoints();
+});};
 // 原因を調べるために、撮った写真そのものを保存・共有する
 $('saveShots').onclick=function(){
   var files=shots.map(function(c,i){
@@ -225,8 +127,8 @@ function buildJoints(){
     var m=Core.match(strips[i],strips[i+1]);
     joints.push({H:m?m.H:[1,0,0,0,1,strips[i].height*0.7,0,0,1],ok:!!m,s:0,a:toCanvas(strips[i]),b:toCanvas(strips[i+1])});
   }
-  if(!joints.length){makeSheet();return;}
   var bad=joints.findIndex(function(j){return !j.ok});cur=bad<0?0:bad;
+  if(bad<0){makeSheet();return;}
   show('join');drawJoint();
 }
 // 手直し分(大きさ)を加えた変換
@@ -266,7 +168,7 @@ jv.onpointerup=jv.onpointercancel=function(){drag=null;};
 $('jScale').oninput=function(){joints[cur].s=+this.value;drawJoint();};
 $('jPrev').onclick=function(){cur--;drawJoint();};
 $('jNext').onclick=function(){cur++;drawJoint();};
-$('joinBack').onclick=function(){openQuad(shots.length-1);};
+$('joinBack').onclick=function(){queue=[];openQuad(0);};
 $('joinOk').onclick=function(){busy(makeSheet);};
 function makeSheet(){
   result=toCanvas(Core.compose(strips,joints.map(jointH),MAXPIX));
@@ -313,12 +215,9 @@ $('share').onclick=function(){
   if(navigator.canShare&&navigator.canShare({files:[f]}))navigator.share({files:[f]}).catch(function(e){if(e.name!=='AbortError')download();});
   else download();
 };
-$('doneBack').onclick=function(){if(joints.length){show('join');drawJoint();}else openQuad(0);};
-$('restart').onclick=function(){shots=[];quads=[];strips=[];joints=[];view=result=pdf=null;$('fname').value='';refresh();show('shoot');fit();};
+$('doneBack').onclick=function(){queue=[];if(joints.length){show('join');drawJoint();}else openQuad(0);};
+$('restart').onclick=function(){shots=[];quads=[];found=[];queue=[];strips=[];joints=[];view=result=pdf=null;$('fname').value='';refresh();show('shoot');};
 
-startCamera();refresh();
-document.addEventListener('visibilitychange',function(){
-  if(!document.hidden&&stream&&stream.getVideoTracks()[0].readyState!=='live')startCamera();
-});
+refresh();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 })();
