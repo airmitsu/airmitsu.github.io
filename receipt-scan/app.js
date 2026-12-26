@@ -16,12 +16,41 @@ function toCanvas(img){var c=canvas(img.width,img.height);c.getContext('2d').put
 
 // ---- 撮影 ----
 var video=$('video'), stream=null;
+var zoom=2, digital=2;   // 2倍が初期値: 紙から離して撮れるのでピントが合う
 function startCamera(){
-  if(!navigator.mediaDevices){$('shootNote').textContent='このブラウザではカメラを使えません。下のボタンから撮ってください';return;}
-  navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}}}).then(function(s){
-    stream=s;video.srcObject=s;video.play();
-  }).catch(function(){$('shootNote').textContent='カメラが許可されていません。下のボタンから撮ってください';});
+  if(!navigator.mediaDevices){$('shootNote').textContent='このブラウザではカメラを使えません。「端末のカメラ」から撮ってください';return;}
+  var size={width:{ideal:3840},height:{ideal:2160}};
+  function open(extra){return navigator.mediaDevices.getUserMedia({audio:false,video:Object.assign({},size,extra)});}
+  open({facingMode:'environment'}).then(function(s){
+    // 近くでも自動でレンズが切り替わる複合カメラがあれば使う(主にiPhone)
+    return navigator.mediaDevices.enumerateDevices().then(function(list){
+      var best=list.filter(function(d){return d.kind==='videoinput'&&/トリプル|デュアル広角|Triple|Dual Wide/i.test(d.label)})[0];
+      if(!best||s.getVideoTracks()[0].label===best.label)return s;
+      s.getTracks().forEach(function(t){t.stop()});
+      return open({deviceId:{exact:best.deviceId}}).catch(function(){return open({facingMode:'environment'})});
+    });
+  }).then(function(s){
+    stream=s;video.srcObject=s;video.play();setupTrack();
+  }).catch(function(){$('shootNote').textContent='カメラが使えません。「端末のカメラ」から撮ってください';});
 }
+function track(){return stream&&stream.getVideoTracks()[0];}
+function caps(){var t=track();return t&&t.getCapabilities?t.getCapabilities():{};}
+function setupTrack(){
+  var c=caps();
+  if(c.focusMode&&c.focusMode.indexOf('continuous')>=0)track().applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(function(){});
+  setZoom(zoom);
+}
+function setZoom(z){
+  zoom=z;var c=caps(),min=c.zoom?c.zoom.min:1;
+  // 複合カメラは最小値が「超広角」なので、その値を基準に広角の2倍を指定する
+  var lens=/トリプル|デュアル広角|Triple|Dual Wide/i.test((track()||{}).label||'')?2:1;
+  var target=Math.max(min,z*lens);
+  function soft(){digital=z;apply();}
+  function apply(){video.style.transform='scale('+digital+')';$('zoom').textContent=z+'倍';}
+  if(c.zoom&&c.zoom.max>=target){track().applyConstraints({advanced:[{zoom:target}]}).then(function(){digital=1;apply();},soft);}
+  else soft();
+}
+$('zoom').onclick=function(){setZoom(zoom===2?1:2);};
 // 映像の縦横比に合わせて枠を決める(見えている範囲=撮れる範囲)
 function fit(){
   var box=$('camBox'),st=box.parentNode,w=video.videoWidth,h=video.videoHeight;
@@ -31,10 +60,21 @@ function fit(){
 video.addEventListener('loadedmetadata',fit);video.addEventListener('resize',fit);addEventListener('resize',fit);
 function drawGhost(){
   var g=$('ghost'),p=shots[shots.length-1];
-  if(!p||!video.videoWidth){g.hidden=true;return;}
-  // 前の写真の下30%を、今の画面の上に薄く重ねる
-  var h=Math.round(p.height*0.3);g.width=p.width;g.height=h;
-  g.getContext('2d').drawImage(p,0,p.height-h,p.width,h,0,0,p.width,h);
+  var mark=$('mark');
+  if(!p||!video.videoWidth){g.hidden=mark.hidden=true;return;}
+  mark.hidden=false;mark.style.top=(g.parentNode.clientHeight*0.3)+'px';
+  // 前の写真の下30%を画面の上に重ねる。文字だけを赤くして、今の映像の黒い文字と区別する
+  var h=Math.round(p.height*0.3),w=p.width;g.width=w;g.height=h;
+  var x=g.getContext('2d');x.drawImage(p,0,p.height-h,w,h,0,0,w,h);
+  var img=x.getImageData(0,0,w,h),d=img.data;
+  var sm=canvas(Math.max(1,w>>5),Math.max(1,h>>5));sm.getContext('2d').drawImage(g,0,0,sm.width,sm.height);
+  var big=canvas(w,h);big.getContext('2d').drawImage(sm,0,0,w,h);
+  var bg=data(big).data;
+  for(var i=0;i<d.length;i+=4){
+    var ink=(bg[i]+bg[i+1]+bg[i+2]-d[i]-d[i+1]-d[i+2])/3>18;
+    d[i]=ink?255:255;d[i+1]=ink?20:214;d[i+2]=ink?20:10;d[i+3]=ink?215:45;
+  }
+  x.putImageData(img,0,0);
   g.hidden=false;
 }
 function refresh(){
@@ -42,11 +82,30 @@ function refresh(){
   shots.forEach(function(c){var i=new Image();i.src=scaled(c,c.width,c.height,160).toDataURL('image/jpeg',0.7);t.appendChild(i);});
   t.scrollTop=t.scrollHeight;
   $('undo').disabled=$('next').disabled=!shots.length;
-  $('shootNote').textContent=shots.length?shots.length+'枚。黄色の線の上を重ねて撮る':'上の端から撮ってください';
+  $('shootNote').textContent=shots.length?shots.length+'枚。赤い文字を、映っている文字に重ねて撮る':'上の端から撮る。紙から少し離すとピントが合います';
   drawGhost();
 }
 function add(src,w,h){shots.push(scaled(src,w,h,MAXSIDE));joints.length=Math.max(0,shots.length-2);refresh();}
-$('shutter').onclick=function(){if(video.videoWidth)add(video,video.videoWidth,video.videoHeight);};
+// 今の映像(拡大分を切り抜いた画面と同じ範囲)
+function grabFrame(){
+  var w=Math.round(video.videoWidth/digital),h=Math.round(video.videoHeight/digital),c=canvas(w,h);
+  c.getContext('2d').drawImage(video,(video.videoWidth-w)/2,(video.videoHeight-h)/2,w,h,0,0,w,h);
+  return c;
+}
+function sharpness(c){
+  var w=Math.min(400,c.width),h=Math.min(400,c.height),d=c.getContext('2d').getImageData((c.width-w)/2,(c.height-h)/2,w,h).data,s=0;
+  for(var i=0;i<d.length-8;i+=4){var v=d[i+1]-d[i+5];s+=v*v;}
+  return s;
+}
+// 短い間に5コマ取り、一番くっきりしたものを使う
+$('shutter').onclick=function(){
+  if(!video.videoWidth)return;
+  var btn=this,best=null,score=-1,n=0;btn.disabled=true;
+  (function step(){
+    var c=grabFrame(),s=sharpness(c);if(s>score){score=s;best=c;}
+    if(++n<5)setTimeout(step,90);else{btn.disabled=false;add(best,best.width,best.height);}
+  })();
+};
 $('undo').onclick=function(){shots.pop();joints.length=Math.max(0,shots.length-1);refresh();};
 function load(files){
   var list=Array.prototype.slice.call(files);
