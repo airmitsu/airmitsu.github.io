@@ -1,6 +1,6 @@
 (function(){
 'use strict';
-var MAXSIDE=2200, MAXPIX=12e6;
+var MAXSIDE=3000, MAXPIX=12e6;
 var $=function(id){return document.getElementById(id)};
 var shots=[];      // 撮った写真(canvas)
 var quads=[];      // 写真ごとの紙の四隅
@@ -86,7 +86,7 @@ function refresh(){
   $('shootNote').textContent=shots.length?shots.length+'枚。赤い文字を、映っている文字に重ねて撮る':'上の端から撮る。紙の左右の端も写す';
   drawGhost();
 }
-function add(src,w,h){shots.push(scaled(src,w,h,MAXSIDE));refresh();}
+function add(src,w,h,how){var c=scaled(src,w,h,MAXSIDE);c.info=(how||'端末のカメラ')+' '+w+'×'+h;shots.push(c);refresh();}
 // 今の映像(拡大分を切り抜いた画面と同じ範囲)
 function grabFrame(){
   var w=Math.round(video.videoWidth/digital),h=Math.round(video.videoHeight/digital),c=canvas(w,h);
@@ -103,26 +103,37 @@ function burst(done){
   var best=null,score=-1,n=0;
   (function step(){
     var c=grabFrame(),v=sharpness(c);if(v>score){score=v;best=c;}
-    if(++n<8)setTimeout(step,90);else done(best);
+    if(++n<8)setTimeout(step,90);else done(best,'映像');
   })();
 }
+// サイズを指定しないと小さい写真になる端末(iPhoneなど)があるので、最大サイズを指定する。
+// 写真が映像より小さい場合は映像のコマを使う
 function still(done){
   if(!window.ImageCapture)return burst(done);
-  var fell=false,timer=setTimeout(function(){fell=true;burst(done)},4000);
-  new ImageCapture(track()).takePhoto().then(function(b){return createImageBitmap(b,{imageOrientation:'from-image'})}).then(function(bm){
-    if(fell)return;clearTimeout(timer);
+  var fell=false,timer=setTimeout(function(){fell=true;burst(done)},6000),ic;
+  function fallback(){if(!fell){fell=true;clearTimeout(timer);burst(done);}}
+  try{ic=new ImageCapture(track());}catch(e){return fallback();}
+  var caps=ic.getPhotoCapabilities?ic.getPhotoCapabilities().catch(function(){return null}):Promise.resolve(null);
+  caps.then(function(c){
+    var o={};
+    if(c&&c.imageWidth&&c.imageHeight&&c.imageWidth.max)o={imageWidth:c.imageWidth.max,imageHeight:c.imageHeight.max};
+    return ic.takePhoto(o).catch(function(){return ic.takePhoto()});
+  }).then(function(b){return createImageBitmap(b,{imageOrientation:'from-image'})}).then(function(bm){
+    if(fell)return;
     // 画面に映っていた範囲と同じ形・倍率に切り抜く
     var asp=video.videoWidth/video.videoHeight,w=bm.width,h=bm.height;
-    if((w>h)!==(asp>1))return burst(done);
+    if((w>h)!==(asp>1))return fallback();
     if(w/h>asp)w=h*asp;else h=w/asp;
+    if(w*h<video.videoWidth*video.videoHeight)return fallback();
+    clearTimeout(timer);
     w=Math.round(w/digital);h=Math.round(h/digital);
-    var c=canvas(w,h);c.getContext('2d').drawImage(bm,(bm.width-w)/2,(bm.height-h)/2,w,h,0,0,w,h);done(c);
-  }).catch(function(){if(!fell){clearTimeout(timer);burst(done);}});
+    var c=canvas(w,h);c.getContext('2d').drawImage(bm,(bm.width-w)/2,(bm.height-h)/2,w,h,0,0,w,h);done(c,'写真');
+  }).catch(fallback);
 }
 $('shutter').onclick=function(){
   if(!video.videoWidth)return;
   var btn=this;btn.disabled=true;
-  still(function(c){btn.disabled=false;add(c,c.width,c.height);});
+  still(function(c,how){btn.disabled=false;add(c,c.width,c.height,how);});
 };
 $('undo').onclick=function(){shots.pop();quads.length=Math.min(quads.length,shots.length);refresh();};
 function load(files){
@@ -159,6 +170,7 @@ function openQuad(i){
   show('cropSec');
   $('cropTitle').textContent='紙の端の確認 '+(i+1)+'/'+shots.length;
   $('cropNote').textContent=found[i]?'黄色の枠を、紙の左右の端にぴったり合わせる':'⚠ 紙の端が見つかりません。四隅の丸を紙の角に合わせてください';
+  $('cropNote').textContent+='（'+view.info+'）';
   drawCrop();
 }
 function drawCrop(){
@@ -207,7 +219,7 @@ $('saveShots').onclick=function(){
 
 // ---- つなぎ ----
 function buildJoints(){
-  strips=shots.map(function(c,i){return Core.rectify(data(c),quads[i])});
+  strips=shots.map(function(c,i){return Core.level(Core.rectify(data(c),quads[i]))});
   joints=[];
   for(var i=0;i<strips.length-1;i++){
     var m=Core.match(strips[i],strips[i+1]);

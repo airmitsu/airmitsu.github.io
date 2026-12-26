@@ -1,5 +1,5 @@
 // 更新したら VERSION を変える。ネット優先、失敗時はキャッシュ
-var VERSION='receipt-scan-v0.4';
+var VERSION='receipt-scan-v0.5';
 var FILES=['./','./index.html','./core.js','./opencv.js','./app.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./icons/maskable-512.png'];
 self.addEventListener('install',function(e){e.waitUntil(caches.open(VERSION).then(function(c){return c.addAll(FILES)}).then(function(){return self.skipWaiting()}))});
 // 同じサイトの他アプリのキャッシュは消さない

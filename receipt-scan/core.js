@@ -65,6 +65,17 @@ function rectify(img,quad){
   [src,dst,s,d,M].forEach(function(m){m.delete()});
   return out;
 }
+// 影や照明のむらをならして、写真ごとの紙の明るさをそろえる(色味は変えない)
+function level(img){
+  var cv=cvx(),g=gray(img),s=resize(g,g.cols/8,g.rows/8),bg=new cv.Mat(),big=new cv.Mat();
+  var k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(15,15));
+  cv.dilate(s,bg,k);cv.GaussianBlur(bg,bg,new cv.Size(0,0),5);
+  cv.resize(bg,big,new cv.Size(img.width,img.height),0,0,cv.INTER_LINEAR);
+  var d=img.data,b=big.data;
+  for(var i=0;i<b.length;i++){var a=Math.max(0.85,Math.min(1.8,238/(b[i]||1))),p=i*4;d[p]*=a;d[p+1]*=a;d[p+2]*=a;}
+  [g,s,bg,big,k].forEach(function(m){m.delete()});
+  return img;
+}
 // ---- 位置合わせ ----
 function corr(ga,gb,H){
   var n=0,a=0,b=0,aa=0,bb=0,ab=0,A=ga.data,B=gb.data,w=gb.cols,h=gb.rows,aw=ga.cols,ah=ga.rows;
@@ -211,6 +222,6 @@ function makePdf(jpeg,w,h,dpi){
   var all=new Uint8Array(pos),p=0;parts.forEach(function(b){all.set(b,p);p+=b.length;});
   return all;
 }
-var api={paperQuad:paperQuad,rectify:rectify,match:match,compose:compose,makePdf:makePdf,ap:ap,mul:mul,OUTW:OUTW};
+var api={paperQuad:paperQuad,rectify:rectify,level:level,match:match,compose:compose,makePdf:makePdf,ap:ap,mul:mul,OUTW:OUTW};
 if(typeof module!=='undefined')module.exports=api;else root.Core=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
