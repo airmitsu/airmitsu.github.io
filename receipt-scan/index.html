@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#1c1c1e">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>領収書スキャン v0.1</title>
+<title>領収書スキャン v0.2</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>
@@ -20,11 +20,18 @@ button,label.btn{flex:1;min-height:48px;border:0;border-radius:10px;background:#
 button.main{background:#0a84ff;font-weight:600}
 button:disabled{opacity:.35}
 input[type=file]{display:none}
+/* 撮影画面: 映像を画面の高さいっぱいに使い、操作は右端と左端に重ねる */
+#shoot{position:relative;padding:0}
+#shoot .stage{position:absolute;inset:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) 0;align-items:flex-start}
 #camBox{position:relative;max-width:100%;max-height:100%}
 #video{width:100%;height:100%;display:block}
-#ghost{position:absolute;left:0;top:0;height:100%;opacity:.45;pointer-events:none;border-right:2px dashed #ffd60a}
-#thumbs{display:flex;gap:4px;height:56px;overflow-x:auto;margin-top:6px}
-#thumbs img{height:100%;border-radius:4px}
+#ghost{position:absolute;left:0;top:0;width:100%;opacity:.45;pointer-events:none;border-bottom:2px dashed #ffd60a}
+#side{position:absolute;right:6px;bottom:calc(env(safe-area-inset-bottom) + 10px);display:flex;flex-direction:column;gap:10px;align-items:center}
+#side button,#side label.btn{flex:none;width:60px;height:60px;min-height:0;border-radius:30px;background:rgba(58,58,60,.75);font-size:12px;line-height:1.3}
+#side #shutter{width:72px;height:72px;border-radius:36px;background:#0a84ff;border:3px solid #fff;font-size:15px}
+#thumbs{position:absolute;left:4px;bottom:calc(env(safe-area-inset-bottom) + 34px);width:36px;max-height:40%;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
+#thumbs img{width:100%;border-radius:3px}
+#shootNote{position:absolute;left:4px;right:88px;bottom:calc(env(safe-area-inset-bottom) + 6px);text-shadow:0 0 4px #000,0 0 4px #000;color:#fff;margin:0;text-align:left}
 canvas.view{touch-action:none;max-width:100%;max-height:100%}
 input[type=range]{flex:1}
 input[type=text]{flex:1;min-width:0;font-size:17px;padding:12px;border-radius:10px;border:1px solid #555;background:#2c2c2e;color:#fff}
@@ -35,18 +42,15 @@ input[type=text]{flex:1;min-width:0;font-size:17px;padding:12px;border-radius:10
 </head>
 <body>
 <section id="shoot" class="on">
-  <h1>撮影（左端から右へ）</h1>
   <div class="stage"><div id="camBox"><video id="video" playsinline muted autoplay></video><canvas id="ghost" hidden></canvas></div></div>
-  <div class="note" id="shootNote">左端を撮ってください</div>
+  <div class="note" id="shootNote">上の端から撮ってください</div>
   <div id="thumbs"></div>
-  <div class="row">
-    <button id="undo" disabled>1枚戻す</button>
+  <div id="side">
+    <label class="btn">写真を<br>選ぶ<input type="file" id="pick" accept="image/*" multiple></label>
+    <label class="btn">端末の<br>カメラ<input type="file" id="native" accept="image/*" capture="environment"></label>
+    <button id="undo" disabled>1枚<br>戻す</button>
+    <button id="next" disabled>できた</button>
     <button id="shutter" class="main">撮影</button>
-    <button id="next" disabled>できた →</button>
-  </div>
-  <div class="row">
-    <label class="btn">端末のカメラで撮る<input type="file" id="native" accept="image/*" capture="environment"></label>
-    <label class="btn">写真から選ぶ（左から順）<input type="file" id="pick" accept="image/*" multiple></label>
   </div>
 </section>
 

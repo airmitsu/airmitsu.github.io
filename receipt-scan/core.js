@@ -242,6 +242,26 @@ function makePdf(jpeg,w,h,dpi){
   var all=new Uint8Array(pos),p=0;parts.forEach(function(b){all.set(b,p);p+=b.length;});
   return all;
 }
-var api={match:match,compose:compose,findQuad:findQuad,crop:crop,makePdf:makePdf,ap:ap,mul:mul};
+// ---- 上から下に撮るとき: 90度寝かせて「左から右」として処理し、最後に起こす ----
+function turn(img,cw,make){
+  var w=img.width,h=img.height,out=make(h,w);
+  var s=new Uint32Array(img.data.buffer,img.data.byteOffset,w*h),d=new Uint32Array(out.data.buffer,out.data.byteOffset,w*h);
+  for(var y=0;y<h;y++)for(var x=0;x<w;x++)d[cw?x*h+(h-1-y):(w-1-x)*h+y]=s[y*w+x];
+  return out;
+}
+function lay(width){return [0,1,0,-1,0,width-1,0,0,1];} // 立てた座標 → 寝かせた座標
+function plain(w,h){return {data:new Uint8ClampedArray(w*h*4),width:w,height:h};}
+// B(下の写真)の座標を A(上の写真)の座標へ移す変換
+function matchDown(a,b){
+  var m=match(turn(a,false,plain),turn(b,false,plain));
+  if(m)m.H=mul(mul(inv(lay(a.width)),m.H),lay(b.width));
+  return m;
+}
+function composeDown(imgs,steps,maxPixels,make){
+  var r=imgs.map(function(im){return turn(im,false,make)});
+  var st=steps.map(function(H,i){return mul(mul(lay(imgs[i].width),H),inv(lay(imgs[i+1].width)))});
+  return turn(compose(r,st,maxPixels,make),true,make);
+}
+var api={matchDown:matchDown,composeDown:composeDown,match:match,compose:compose,findQuad:findQuad,crop:crop,makePdf:makePdf,ap:ap,mul:mul};
 if(typeof module!=='undefined')module.exports=api;else root.Core=api;
 })(this);

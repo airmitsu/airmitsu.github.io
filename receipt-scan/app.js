@@ -32,17 +32,17 @@ video.addEventListener('loadedmetadata',fit);video.addEventListener('resize',fit
 function drawGhost(){
   var g=$('ghost'),p=shots[shots.length-1];
   if(!p||!video.videoWidth){g.hidden=true;return;}
-  // 前の写真の右端30%を、今の画面の左端に薄く重ねる
-  var w=Math.round(p.width*0.3);g.width=w;g.height=p.height;
-  g.getContext('2d').drawImage(p,p.width-w,0,w,p.height,0,0,w,p.height);
+  // 前の写真の下30%を、今の画面の上に薄く重ねる
+  var h=Math.round(p.height*0.3);g.width=p.width;g.height=h;
+  g.getContext('2d').drawImage(p,0,p.height-h,p.width,h,0,0,p.width,h);
   g.hidden=false;
 }
 function refresh(){
   var t=$('thumbs');t.innerHTML='';
   shots.forEach(function(c){var i=new Image();i.src=scaled(c,c.width,c.height,160).toDataURL('image/jpeg',0.7);t.appendChild(i);});
-  t.scrollLeft=t.scrollWidth;
+  t.scrollTop=t.scrollHeight;
   $('undo').disabled=$('next').disabled=!shots.length;
-  $('shootNote').textContent=shots.length?shots.length+'枚撮影。黄色の線の左側を重ねて撮ってください（全部撮れたら「できた」）':'左端を撮ってください';
+  $('shootNote').textContent=shots.length?shots.length+'枚。黄色の線の上を重ねて撮る':'上の端から撮ってください';
   drawGhost();
 }
 function add(src,w,h){shots.push(scaled(src,w,h,MAXSIDE));joints.length=Math.max(0,shots.length-2);refresh();}
@@ -66,29 +66,29 @@ function buildJoints(){
   for(var i=0;i<shots.length-1;i++){
     if(joints[i])continue;
     var a=scaled(shots[i],shots[i].width,shots[i].height,WORK),b=scaled(shots[i+1],shots[i+1].width,shots[i+1].height,WORK);
-    var m=Core.match(data(a),data(b));
-    joints[i]={H:m?m.H:[1,0,a.width*0.7,0,1,0,0,0,1],ok:!!m,s:0,r:0,a:a,b:b};
+    var m=Core.matchDown(data(a),data(b));
+    joints[i]={H:m?m.H:[1,0,0,0,1,a.height*0.7,0,0,1],ok:!!m,s:0,r:0,a:a,b:b};
   }
 }
 // 手直し分(大きさ・傾き)を加えた変換
 function jointH(j){
-  var k=1+j.s/1000,t=j.r/1000,c=Math.cos(t)*k,s=Math.sin(t)*k,cx=j.b.width*0.15,cy=j.b.height/2;
+  var k=1+j.s/1000,t=j.r/1000,c=Math.cos(t)*k,s=Math.sin(t)*k,cx=j.b.width/2,cy=j.b.height*0.15;
   return Core.mul(j.H,[c,-s,cx-c*cx+s*cy,s,c,cy-s*cx-c*cy,0,0,1]);
 }
 var jv=$('joinView'),jg;
 function drawJoint(){
   var j=joints[cur],a=j.a,b=j.b,H=jointH(j);
-  jg={w:a.width+b.width*0.8,h:a.height*1.2};
+  jg={w:a.width*1.2,h:a.height+b.height*0.8};
   jv.width=jg.w;jv.height=jg.h;
-  var x=jv.getContext('2d'),oy=a.height*0.1;
-  x.drawImage(a,0,oy);
+  var x=jv.getContext('2d'),ox=a.width*0.1;
+  x.drawImage(a,ox,0);
   // 射影の分は細い短冊に分けて描く
   x.globalAlpha=0.5;
   var n=12;
   for(var i=0;i<n;i++)for(var k=0;k<n;k++){
     var u0=b.width*i/n,v0=b.height*k/n,du=b.width/n,dv=b.height/n;
     var p=Core.ap(H,u0,v0),q=Core.ap(H,u0+du,v0),r=Core.ap(H,u0,v0+dv);
-    x.setTransform((q[0]-p[0])/du,(q[1]-p[1])/du,(r[0]-p[0])/dv,(r[1]-p[1])/dv,p[0],p[1]+oy);
+    x.setTransform((q[0]-p[0])/du,(q[1]-p[1])/du,(r[0]-p[0])/dv,(r[1]-p[1])/dv,p[0]+ox,p[1]);
     x.drawImage(b,u0,v0,du,dv,0,0,du+1,dv+1);
   }
   x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;
@@ -126,7 +126,7 @@ function makeSheet(){
     var ka=workScale(shots[i]),kb=workScale(shots[i+1]);
     return Core.mul(Core.mul([1/ka,0,0,0,1/ka,0,0,0,1],jointH(j)),[kb,0,0,0,kb,0,0,0,1]);
   });
-  sheet=toCanvas(Core.compose(imgs,steps,MAXPIX,make));
+  sheet=toCanvas(Core.composeDown(imgs,steps,MAXPIX,make));
   var small=scaled(sheet,sheet.width,sheet.height,600),k=sheet.width/small.width;
   quad=Core.findQuad(data(small)).map(function(p){return [Math.min(sheet.width-1,p[0]*k),Math.min(sheet.height-1,p[1]*k)]});
   show('cropSec');drawCrop();
@@ -162,7 +162,7 @@ cv.onpointerup=cv.onpointercancel=function(){grab=-1;drawCrop();};
 $('cropAll').onclick=function(){quad=[[0,0],[sheet.width-1,0],[sheet.width-1,sheet.height-1],[0,sheet.height-1]];drawCrop();};
 $('cropBack').onclick=function(){view=null;if(joints.length){show('join');drawJoint();}else{show('shoot');fit();}};
 $('cropOk').onclick=function(){busy(function(){
-  result=toCanvas(Core.crop(data(sheet),quad,4500,make));
+  result=toCanvas(Core.crop(data(sheet),quad,9000,make));
   if(!$('fname').value){var d=new Date();$('fname').value='領収書_'+d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');}
   show('done');drawResult();
 });};
