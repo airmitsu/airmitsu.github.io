@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#1c1c1e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>領収書スキャン v0.1</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#1c1c1e;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+section{display:none;flex-direction:column;height:100%;height:100dvh;padding:env(safe-area-inset-top) 8px calc(env(safe-area-inset-bottom) + 8px)}
+section.on{display:flex}
+h1{font-size:15px;padding:8px 0;text-align:center;font-weight:600}
+.stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.row{display:flex;gap:8px;margin-top:8px;align-items:center}
+button,label.btn{flex:1;min-height:48px;border:0;border-radius:10px;background:#3a3a3c;color:#fff;font-size:15px;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px}
+button.main{background:#0a84ff;font-weight:600}
+button:disabled{opacity:.35}
+input[type=file]{display:none}
+#camBox{position:relative;max-width:100%;max-height:100%}
+#video{width:100%;height:100%;display:block}
+#ghost{position:absolute;left:0;top:0;height:100%;opacity:.45;pointer-events:none;border-right:2px dashed #ffd60a}
+#thumbs{display:flex;gap:4px;height:56px;overflow-x:auto;margin-top:6px}
+#thumbs img{height:100%;border-radius:4px}
+canvas.view{touch-action:none;max-width:100%;max-height:100%}
+input[type=range]{flex:1}
+input[type=text]{flex:1;min-width:0;font-size:17px;padding:12px;border-radius:10px;border:1px solid #555;background:#2c2c2e;color:#fff}
+.note{font-size:12px;color:#aaa;text-align:center;margin-top:6px;min-height:16px}
+#busy{position:fixed;inset:0;background:rgba(0,0,0,.75);display:none;align-items:center;justify-content:center;font-size:17px;z-index:9}
+#preview{max-width:100%;max-height:100%;background:#fff}
+</style>
+</head>
+<body>
+<section id="shoot" class="on">
+  <h1>撮影（左端から右へ）</h1>
+  <div class="stage"><div id="camBox"><video id="video" playsinline muted autoplay></video><canvas id="ghost" hidden></canvas></div></div>
+  <div class="note" id="shootNote">左端を撮ってください</div>
+  <div id="thumbs"></div>
+  <div class="row">
+    <button id="undo" disabled>1枚戻す</button>
+    <button id="shutter" class="main">撮影</button>
+    <button id="next" disabled>できた →</button>
+  </div>
+  <div class="row">
+    <label class="btn">端末のカメラで撮る<input type="file" id="native" accept="image/*" capture="environment"></label>
+    <label class="btn">写真から選ぶ（左から順）<input type="file" id="pick" accept="image/*" multiple></label>
+  </div>
+</section>
+
+<section id="join">
+  <h1>つなぎ目の確認</h1>
+  <div class="stage"><canvas class="view" id="joinView"></canvas></div>
+  <div class="note" id="joinNote"></div>
+  <div class="row"><span>大きさ</span><input type="range" id="jScale" min="-150" max="150" value="0"></div>
+  <div class="row"><span>傾き</span><input type="range" id="jRot" min="-100" max="100" value="0"></div>
+  <div class="row"><button id="jPrev">前のつなぎ目</button><button id="jNext">次のつなぎ目</button></div>
+  <div class="row"><button id="joinBack">撮影に戻る</button><button id="joinOk" class="main">仮画像を作る</button></div>
+</section>
+
+<section id="cropSec">
+  <h1>切り出し範囲（四隅の丸を指で動かす）</h1>
+  <div class="stage"><canvas class="view" id="cropView"></canvas></div>
+  <div class="row"><button id="cropBack">戻る</button><button id="cropAll">全体にする</button><button id="cropOk" class="main">補正する</button></div>
+</section>
+
+<section id="done">
+  <h1>向きとファイル名</h1>
+  <div class="stage"><canvas id="preview"></canvas></div>
+  <div class="note" id="sizeNote"></div>
+  <div class="row"><button id="rotL">↺ 左に回転</button><button id="rotR">↻ 右に回転</button></div>
+  <div class="row"><input type="text" id="fname"><span>.pdf</span></div>
+  <div class="row"><button id="share" class="main">共有・保存</button><button id="dl">ダウンロード</button></div>
+  <div class="row"><button id="doneBack">範囲を直す</button><button id="restart">次の領収書</button></div>
+</section>
+<div id="busy">処理中…</div>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
