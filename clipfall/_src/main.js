@@ -224,7 +224,7 @@ async function main() {
     if (!K) return null;
     const mesh = meshOf(entry, kind), arr = entry.arrs[kind];
     if (arr.length >= CAP) return null;
-    const rb = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation(rot).setLinearDamping(0.05).setAngularDamping(0.7));
+    const rb = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setTranslation(pos.x, pos.y, pos.z).setRotation(rot).setLinearDamping(0.05).setAngularDamping(0.7));
     for (const cd of K.cols()) {
       if (!cd) { world.removeRigidBody(rb); return null; }
       world.createCollider(scaleDesc(cd, sc).setFriction(K.friction).setRestitution(0.05).setDensity(K.density), rb);
@@ -933,6 +933,7 @@ async function main() {
         heapThrow(e.clientX, e.clientY, n);
         settleNow(2500);
         for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
+        { const fr0 = state.frame; if (fr0 && !fr0.carried && !fr0.gone && !fr0.lifting) for (const c of all.slice()) if (!inArea(c.x, c.z)) removeClip(c); } // 万一壁を抜けたものは取り除く
         state.dirtyAll = true; touchAct();
       } else {
         state.holding = true;
@@ -1572,7 +1573,7 @@ async function main() {
     spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
     lift: () => { state.frame.lifting = true; }, state, all, camera,
     stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
-    saveNow, snapshot, applySnapshot,
+    saveNow, snapshot, applySnapshot, insideFrame, inArea,
   };
 
   loadDXFText(sampleDXF(), 'サンプル(丸角の枠+円の島)');
