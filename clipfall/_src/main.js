@@ -774,7 +774,7 @@ async function main() {
     const ys = all.map((c) => c.body.translation().y).sort((m, n) => m - n);
     return ys[Math.min(ys.length - 1, Math.floor(ys.length * q))];
   }
-  let filling = false;
+  let filling = false, fillStop = false;
   // ---- 床(閉じた範囲)ごとに、枠の高さまで積む ----
   const supCache = {};
   function supportsOf(kind) {
@@ -837,7 +837,7 @@ async function main() {
     let cells = mkCells(Math.max(R * 0.5, extentOf(state.kind) * 0.8));
     if (!cells.length) cells = mkCells(R * 0.5);
     if (!cells.length) { toast('床が小さすぎて、このアイテムは入りません。'); return; }
-    filling = true;
+    filling = true; fillStop = false; $('fillBtn').textContent = '止める';
     const t0 = performance.now();
     const MAXR = 60, ROUNDCAP = 2500;
     let round = 0, deficit = cells.length, rate = 1;
@@ -852,22 +852,22 @@ async function main() {
       cells.forEach((cc, i) => { const tp = topMap.get(cellKeys[i]); const t = tp === undefined ? 0 : tp; if (t < H + R * 0.6) need.push({ i, t }); });
       deficit = need.length;
       if (round > 0) { let sumTop = 0; cells.forEach((cc, i) => { sumTop += Math.max(topMap.get(cellKeys[i]) || 0, 0.3); }); rate = all.length / sumTop; }
-      if (!deficit || performance.now() - t0 > 90000) break;
+      if (!deficit || fillStop || performance.now() - t0 > 90000) break;
       need.sort((p, q) => p.t - q.t);
       let placed = 0;
       toast(`埋めています… ${round + 1}回目(${all.length}個・足りないマス ${deficit}/${cells.length})`);
       await new Promise((r) => setTimeout(r, 0));
       for (const nd of need) {
-        if (placed >= ROUNDCAP) break;
+        if (placed >= ROUNDCAP || fillStop) break;
         const [cx, cz] = cells[nd.i];
         const mm = round === 0 ? Math.max(2, Math.ceil((H + R * 1.6) / step)) : Math.max(1, Math.ceil(rate * (H + R * 0.6 - nd.t) * 1.1));
-        for (let li = 0; li < mm && placed < ROUNDCAP; li++) {
+        for (let li = 0; li < mm && placed < ROUNDCAP && !fillStop; li++) {
           const y = nd.t + R + 0.3 + li * step;
           if (addBody(drawColor(), state.kind, { x: cx + (Math.random() - 0.5) * 0.3, y, z: cz + (Math.random() - 0.5) * 0.3 }, randQuat())) placed++;
           if (placed % 150 === 149) { toast(`埋めています… ${round + 1}回目(置いた ${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
         }
       }
-      for (let k = 0; k < 6; k++) { settleNow(700); purgeStray(); toast(`埋めています… ${round + 1}回目・落ち着かせ中(${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
+      for (let k = 0; k < 6 && !fillStop; k++) { settleNow(700); purgeStray(); toast(`埋めています… ${round + 1}回目・落ち着かせ中(${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
     }
     shave();
     // すきま: 上から真下に光線を当てて、床が見えている所・低い所を探し、そこに1個ずつ足す(高さを超えたものは、また取り除く)
@@ -881,7 +881,7 @@ async function main() {
       }
       return out;
     };
-    for (let g = 0; g < 14 && performance.now() - t0 < 100000; g++) {
+    for (let g = 0; g < 14 && !fillStop && performance.now() - t0 < 100000; g++) {
       const pts = gapPts().sort((p, q) => p[2] - q[2]);
       const taken = [];
       for (const q of pts) { if (taken.every((u) => Math.hypot(u[0] - q[0], u[1] - q[1]) >= R * 1.3)) taken.push(q); }
@@ -891,14 +891,15 @@ async function main() {
       if (!add) break;
       toast(`すきまを詰めています… ${g + 1}回目(${add}個)`);
       await new Promise((r) => setTimeout(r, 0));
-      for (let k = 0; k < 3; k++) { settleNow(700); purgeStray(); await new Promise((r) => setTimeout(r, 0)); }
+      for (let k = 0; k < 3 && !fillStop; k++) { settleNow(700); purgeStray(); await new Promise((r) => setTimeout(r, 0)); }
       shave();
     }
     for (let k = 0; k < 4; k++) { settleNow(500); purgeStray(); if (!shave()) break; } // 最後に落ち着かせて、枠の高さを超えたものがないことを確かめる
     purgeStray(); sleepAll();
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
     state.dirtyAll = true; touchAct();
-    filling = false;
+    filling = false; $('fillBtn').textContent = '枠の高さまで一瞬で埋める';
+    if (fillStop) { fillStop = false; toast(`途中で止めました(${all.length}個)。枠の高さを超えたものは取り除いてあります。`); return; }
     const lim = deficit ? '・時間がかかりすぎたので途中まで' : '';
     toast(`枠の高さまで埋めました${lim}(${all.length}個・${round}回で・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
   }
@@ -932,7 +933,7 @@ async function main() {
     for (const c of all.slice()) { const t = c.body.translation(); if (regionOf(t.x, t.z) === r) removeClip(c); }
     state.dirtyAll = true; touchAct();
   }
-  $('fillBtn').addEventListener('click', () => { if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } setTimeout(() => fillInstant(-1), 40); });
+  $('fillBtn').addEventListener('click', () => { if (filling) { fillStop = true; toast('止めています…'); return; } if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } setTimeout(() => fillInstant(-1), 40); });
   // 精密表示(確認用): 細かい形に切り替えて見るだけ。操作と物理は止める
   // ---- 回転・移動・ズーム中は簡略表示 + 物理を止める ----
   let orbitT = 0;
