@@ -774,7 +774,7 @@ async function main() {
     const ys = all.map((c) => c.body.translation().y).sort((m, n) => m - n);
     return ys[Math.min(ys.length - 1, Math.floor(ys.length * q))];
   }
-  let filling = false, fillStop = false;
+  let filling = false, fillStop = false, physHold = false;
   // ---- 床(閉じた範囲)ごとに、枠の高さまで積む ----
   const supCache = {};
   function supportsOf(kind) {
@@ -837,7 +837,7 @@ async function main() {
     let cells = mkCells(Math.max(R * 0.5, extentOf(state.kind) * 0.8));
     if (!cells.length) cells = mkCells(R * 0.5);
     if (!cells.length) { toast('床が小さすぎて、このアイテムは入りません。'); return; }
-    filling = true; fillStop = false; $('fillBtn').textContent = '止める';
+    filling = true; fillStop = false; $('fillRow').style.display = '';
     const t0 = performance.now();
     const MAXR = 60, ROUNDCAP = 2500;
     let round = 0, deficit = cells.length, rate = 1;
@@ -898,10 +898,96 @@ async function main() {
     purgeStray(); sleepAll();
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
     state.dirtyAll = true; touchAct();
-    filling = false; $('fillBtn').textContent = '枠の高さまで一瞬で埋める';
+    filling = false; $('fillRow').style.display = 'none';
     if (fillStop) { fillStop = false; toast(`途中で止めました(${all.length}個)。枠の高さを超えたものは取り除いてあります。`); return; }
     const lim = deficit ? '・時間がかかりすぎたので途中まで' : '';
     toast(`枠の高さまで埋めました${lim}(${all.length}個・${round}回で・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
+  }
+  // ---- 計算で置く(物理で降らせない): アイテムを真下にすべらせ、何かに触れる所で止める。枠の高さを超える所には置かない ----
+  const DOWN = { x: 0, y: -1, z: 0 };
+  function slideDown(b) { // 戻り値: 止まるまでの距離(何にも触れなければ null)
+    let best = Infinity;
+    const n = b.numColliders();
+    for (let i = 0; i < n; i++) {
+      const col = b.collider(i);
+      const h = world.castShape(col.translation(), col.rotation(), DOWN, col.shape, 0, 1000, true, undefined, undefined, undefined, b);
+      if (h && h.time_of_impact < best) best = h.time_of_impact;
+    }
+    return best === Infinity ? null : best;
+  }
+  function refreshQ() { const d = world.timestep; world.timestep = 1e-6; world.step(); world.timestep = d; } // 当たり判定の検索用の表を更新する(物理はほとんど進まない)
+  function putAt(c, x, z, q, y0) {
+    const b = c.body;
+    b.setTranslation({ x, y: y0, z }, false); b.setRotation(q, false); b.setLinvel(ZERO, false); b.setAngvel(ZERO, false);
+    world.propagateModifiedBodyPositionsToColliders();
+    const d = slideDown(b);
+    if (d === null) return null;
+    b.setTranslation({ x, y: y0 - d + 0.003, z }, false);
+    world.propagateModifiedBodyPositionsToColliders();
+    return topYOf(c);
+  }
+  async function placeInstant(reg) {
+    if (filling) return;
+    unfixAll();
+    const f = state.frame;
+    if (!f || f.gone || f.carried) { toast('いまは積めません。'); return; }
+    if (typeof reg !== 'number' || reg < 0) reg = -1;
+    if (reg < 0 && !f.cut.some((c) => c)) { toast('積める床がありません。'); return; }
+    const inF = reg >= 0 ? (x, z) => regionOf(x, z) === reg : inArea;
+    const R = KINDS[state.kind].rad * ksOf(state.kind), H = state.wallH, ext = extentOf(state.kind);
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    f.loops.forEach((l, i) => { if (reg >= 0 ? i === reg : f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
+    const m = R * 0.3;
+    const okPt = (x, z) => inF(x, z) && inF(x + m, z) && inF(x - m, z) && inF(x, z + m) && inF(x, z - m);
+    const surf = (x, z) => { const h = world.castRay(new RAPIER.Ray({ x, y: H + 30, z }, DOWN), 80, true); return h ? H + 30 - h.timeOfImpact : 0; };
+    const y0 = H + ext + 3, lowLimit = H - Math.max(R * 0.35, 0.3);
+    filling = true; fillStop = false; physHold = true; $('fillRow').style.display = '';
+    refreshQ();
+    const t0 = performance.now(); let placed = 0, fails = 0, tries = 0; const dbg = window.__plc = { high: 0, nobody: 0, nosweep: 0, over: 0, okpt: 0, ex: [] };
+    const MAXFAIL = 400;
+    try {
+      while (fails < MAXFAIL && !fillStop && all.length < MAX_CLIPS && performance.now() - t0 < 60000) {
+        tries++;
+        let bx = 0, bz = 0, by = 1e9;
+        for (let k = 0; k < 14; k++) {
+          const x = x0 + Math.random() * (x1 - x0), z = z0 + Math.random() * (z1 - z0);
+          if (!okPt(x, z)) continue;
+          const y = surf(x, z);
+          if (y < by) { by = y; bx = x; bz = z; }
+        }
+        if (by > lowLimit) { dbg.high++; if (dbg.ex.length < 3) dbg.ex.push([bx, bz, by, lowLimit]); fails++; continue; }
+        const c = addBody(drawColor(), state.kind, { x: bx, y: y0, z: bz }, randQuat());
+        if (!c) { dbg.nobody++; fails++; continue; }
+        let bestTop = 1e9, bq = null, by2 = 0;
+        for (let k = 0; k < 8; k++) {
+          const q = randQuat(), top = putAt(c, bx, bz, q, y0);
+          if (top !== null && top < bestTop) { bestTop = top; bq = q; by2 = c.body.translation().y; }
+        }
+        if (!bq || bestTop > H) { if (!bq) dbg.nosweep++; else { dbg.over++; if (dbg.ex.length < 6) dbg.ex.push(['top', bestTop]); } removeClip(c); fails++; continue; }
+        putAt(c, bx, bz, bq, y0);
+        c.reg0 = regionOf(bx, bz);
+        c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); refreshQ();
+        placed++; fails = 0;
+        if (placed % 20 === 0) { toast(`積んでいます… ${placed}個`); await new Promise((r) => setTimeout(r, 0)); }
+      }
+    } finally {
+      for (const c of all) { c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); }
+      sleepAll();
+      for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
+      state.dirtyAll = true; touchAct();
+      physHold = false; filling = false; $('fillRow').style.display = 'none';
+    }
+    const stopped = fillStop; fillStop = false;
+    if (!placed && !stopped) { toast('この床には、このアイテムを置ける場所がありませんでした。'); return; }
+    toast(`${stopped ? '途中で止めました' : '枠の高さまで積みました'}(${placed}個を追加・全部で${all.length}個・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
+  }
+  // 物理を働かせる(指定したタイミングで、アイテムを落ち着かせる)
+  function runPhysics() {
+    const f = state.frame;
+    if (!f || f.gone || f.carried || filling) return;
+    unfixAll();
+    for (const c of all) c.body.wakeUp();
+    state.frozen = false; touchAct();
   }
   // 床にカーソルを当てると光り、クリックで、その床に積む/床のアイテムを全部取り除く
   const hover = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x2f7cf6, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
@@ -924,7 +1010,7 @@ async function main() {
     const f = state.frame;
     if (!f || f.gone || f.carried || filling) return;
     if (!f.cut[r]) { state.cut[r] = true; buildFrame(true); } // 床として使えるようにする(底板は外れる)
-    await fillInstant(r);
+    await placeInstant(r);
   }
   function floorClear(r) {
     const f = state.frame;
@@ -933,7 +1019,8 @@ async function main() {
     for (const c of all.slice()) { const t = c.body.translation(); if (regionOf(t.x, t.z) === r) removeClip(c); }
     state.dirtyAll = true; touchAct();
   }
-  $('fillBtn').addEventListener('click', () => { if (filling) { fillStop = true; toast('止めています…'); return; } if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } setTimeout(() => fillInstant(-1), 40); });
+  $('physBtn').addEventListener('click', () => { if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } runPhysics(); });
+  $('fillBtn').addEventListener('click', () => { if (filling) { fillStop = true; toast('止めています…'); } });
   // 精密表示(確認用): 細かい形に切り替えて見るだけ。操作と物理は止める
   // ---- 回転・移動・ズーム中は簡略表示 + 物理を止める ----
   let orbitT = 0;
@@ -1491,7 +1578,7 @@ async function main() {
     const lf = state.frame && state.frame.lifting && !state.frame.gone;
     acc += dt * (lf ? 5 : 1); // 持ち上げ中は実時間の5倍速
     let n = 0;
-    if (state.precise || state.orbit) acc = 0;
+    if (state.precise || state.orbit || physHold) acc = 0;
     const t0 = performance.now();
     {
       const fb = state.frame, idleMs = (parseFloat($('idleSec').value) || 0) * 1000;
@@ -1732,7 +1819,7 @@ async function main() {
     spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
     lift: () => { state.frame.lifting = true; }, state, all, camera,
     stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
-    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf, RAPIER,
+    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf, RAPIER, placeInstant, runPhysics,
     gapPct: (reg) => { const H = state.wallH; let n = 0, g = 0; for (let x = -14; x <= 14; x += 0.4) for (let z = -14; z <= 14; z += 0.4) { if (regionOf(x, z) !== reg) continue; n++; const hit = world.castRay(new RAPIER.Ray({ x, y: H + 20, z }, { x: 0, y: -1, z: 0 }), 60, true); const y = hit ? H + 20 - hit.timeOfImpact : 0; if (y < 0.3) g++; } return [n, g]; },
   };
 
