@@ -97,28 +97,23 @@ body.cadmode #cadFrame{display:block}
   <div id="warn"></div>
 </div></details>
 
-<details class="acc" id="st3"><summary><span class="n">3</span>くりぬきを設定する</summary><div class="sec">
-  <div class="row"><button data-mode="lid" style="flex:1">くりぬく</button><button data-mode="fill" style="flex:1">埋める</button></div>
-  <div class="small" id="holeMsg"></div>
-</div></details>
-
-<details class="acc" id="st4"><summary><span class="n">4</span>アイテムを設定する</summary><div class="sec">
+<details class="acc" id="st4"><summary><span class="n">3</span>アイテムを設定する</summary><div class="sec">
   <label><span class="t">アイテム</span><select id="kindSel"></select></label>
   <label><span class="t">大きさ(倍)</span><input id="kscale" type="number" min="0.2" max="5" step="0.1" value="1" style="width:70px"></label>
   <div id="colors"></div>
   <div class="row"><button id="addColor">＋ 色を追加</button></div>
 </div></details>
 
-<div class="stp"><span class="n">5</span>ばらまく</div>
+<div class="stp"><span class="n">4</span>床に積む</div>
 
-<details class="acc" id="st6"><summary><span class="n">6</span>容器を持ち上げる</summary><div class="sec">
+<details class="acc" id="st6"><summary><span class="n">5</span>容器を持ち上げる</summary><div class="sec">
   <div class="row"><label style="margin:0"><input id="liftFrame" type="checkbox" checked> 枠</label><label style="margin:0"><input id="liftPlate" type="checkbox" checked> 容器の底板</label></div>
   <div class="row"><button id="liftBtn" style="flex:1">持ち上げる</button></div>
   <label><span class="t">崩れやすさ</span><input id="liftspeed" type="range" min="1" max="7" step="1" value="4"><span class="lblv" id="liftLbl">4</span></label>
   <div class="row"><button id="restoreBtn" disabled style="flex:1">外す前に戻す</button></div>
 </div></details>
 
-<details class="acc" id="st7"><summary><span class="n">7</span>保存する</summary><div class="sec">
+<details class="acc" id="st7"><summary><span class="n">6</span>保存する</summary><div class="sec">
   <label><span class="t">横幅(px)</span><input id="outW" type="number" min="200" max="8192" step="100" value="2000" style="width:80px"></label>
   <label><input id="outShadow" type="checkbox" checked> 机の影を含める</label>
   <label><input id="outGround" type="checkbox"> 机の色を含める</label>
@@ -132,11 +127,8 @@ body.cadmode #cadFrame{display:block}
   <div class="mh"><svg width="22" height="30" viewBox="0 0 22 30"><path d="M11 1.7 A9.3 9.3 0 0 1 20.3 11.5 L11 11.5 Z" fill="#2f7cf6"/><rect x="1" y="1" width="20" height="28" rx="10" fill="none" stroke="#556" stroke-width="1.4"/><line x1="1" y1="12" x2="21" y2="12" stroke="#556" stroke-width="1.2"/><line x1="11" y1="1" x2="11" y2="12" stroke="#556" stroke-width="1.2"/></svg><span>右ドラッグ = 回転</span></div>
   <div class="mh"><svg width="22" height="30" viewBox="0 0 22 30"><rect x="9" y="3.5" width="4" height="7" rx="2" fill="#2f7cf6"/><rect x="1" y="1" width="20" height="28" rx="10" fill="none" stroke="#556" stroke-width="1.4"/><line x1="1" y1="12" x2="21" y2="12" stroke="#556" stroke-width="1.2"/><line x1="11" y1="1" x2="11" y2="12" stroke="#556" stroke-width="1.2"/></svg><span>中ボタン = パン</span></div>
   <div class="mh"><svg width="32" height="30" viewBox="0 0 32 30"><rect x="9" y="3.5" width="4" height="7" rx="2" fill="#2f7cf6"/><rect x="1" y="1" width="20" height="28" rx="10" fill="none" stroke="#556" stroke-width="1.4"/><line x1="1" y1="12" x2="21" y2="12" stroke="#556" stroke-width="1.2"/><line x1="11" y1="1" x2="11" y2="12" stroke="#556" stroke-width="1.2"/><path d="M27 8 L24 12 L30 12 Z M27 22 L24 18 L30 18 Z" fill="#2f7cf6"/></svg><span>ホイール = 拡大縮小</span></div>
-  <div class="row modes"><button data-mode="throw" class="on">投入</button><button data-mode="remove">取り除く</button><button data-mode="pan">パン</button><button data-mode="camera">回転</button></div>
-  <div class="row modes"><button data-mode="putlid">蓋をする</button><button data-mode="dellid">蓋を外す</button></div>
-  <label><span class="t">1タップの投入数</span><input id="tapN" type="number" min="1" max="300" step="1" value="20"><span class="small">個</span></label>
-  <label><span class="t">散らばり</span><input id="spread" type="range" min="0.5" max="5" step="0.5" value="0.5"><span class="lblv" id="spreadLbl"></span></label>
-  <label><span class="t">除去の半径</span><input id="rradius" type="range" min="1" max="6" step="1" value="2"><span class="lblv" id="rradLbl"></span></label>
+  <div class="row modes"><button data-mode="throw" class="on">積む</button><button data-mode="remove">取り除く</button><button data-mode="pan">パン</button><button data-mode="camera">回転</button></div>
+  <div hidden><input id="tapN" value="20"><input id="spread" type="range" min="0.5" max="5" step="0.5" value="0.5"><span id="spreadLbl"></span><input id="rradius" type="range" min="1" max="6" step="1" value="2"><span id="rradLbl"></span><input id="lidClear" type="checkbox"><div id="holeMsg"></div></div>
   <div class="row"><button id="fillBtn" style="flex:1">枠の高さまで一瞬で埋める</button></div>
   <label><span class="t">止めるまで(秒)</span><input id="idleSec" type="number" min="0" max="60" step="1" value="3" style="width:60px"></label>
   <div class="row"><button id="shakeBtn" style="flex:1">すりきる</button><button id="redrawBtn" style="flex:1">再描画</button></div>
@@ -155,7 +147,6 @@ body.cadmode #cadFrame{display:block}
   <label><span class="t">画角</span><input id="fov" type="range" min="5" max="60" step="1" value="40"></label>
   <label><span class="t">枠の濃さ</span><input id="wallOp" type="range" min="0" max="1" step="0.01" value="0.45"></label>
   <label><input id="showGround" type="checkbox" checked> くりぬき部分を透過表示</label>
-  <label><input id="lidClear" type="checkbox"> 蓋を半透明</label>
   <label><span class="t">机の色</span><input id="areaColor" type="color" value="#e8d9b5"></label>
   <label><span class="t">容器の底板の色</span><input id="lidColor" type="color" value="#9bb7d4"></label>
 </div></div>

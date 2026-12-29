@@ -775,25 +775,76 @@ async function main() {
     return ys[Math.min(ys.length - 1, Math.floor(ys.length * q))];
   }
   let filling = false;
-  async function fillInstant() {
+  // ---- 床(閉じた範囲)ごとに、枠の高さまで積む ----
+  const supCache = {};
+  function supportsOf(kind) {
+    if (!supCache[kind]) {
+      const L = [];
+      for (const cd of KINDS[kind].cols()) {
+        if (!cd || !cd.shape) continue;
+        const s = cd.shape, t = cd.translation || { x: 0, y: 0, z: 0 };
+        const o = { t: [t.x, t.y, t.z] };
+        const rq = cd.rotation; if (rq && (Math.abs(rq.x) + Math.abs(rq.y) + Math.abs(rq.z) > 1e-9)) o.q = [rq.x, rq.y, rq.z, rq.w];
+        if (s.vertices) o.v = s.vertices; else if (s.halfExtents) o.he = [s.halfExtents.x, s.halfExtents.y, s.halfExtents.z]; else { o.r = s.radius || 0; o.hh = s.halfHeight || 0; }
+        L.push(o);
+      }
+      supCache[kind] = L;
+    }
+    return supCache[kind];
+  }
+  function topYOf(c) { // アイテムの、いちばん高い所の高さ(向きも込み)
+    const q = c.body.rotation(), p = c.body.translation();
+    const ux = 2 * (q.x * q.y + q.z * q.w), uy = 1 - 2 * (q.x * q.x + q.z * q.z), uz = 2 * (q.y * q.z - q.x * q.w);
+    let mx = -1e9;
+    for (const o of supportsOf(c.kind)) {
+      let s, ax = ux, ay = uy, az = uz;
+      if (o.q) { // 当たり判定の部品が傾いている場合は、向きを部品の座標に直す
+        const qw = o.q[3], px = -o.q[0], py = -o.q[1], pz = -o.q[2];
+        const tx = 2 * (py * uz - pz * uy), ty = 2 * (pz * ux - px * uz), tz = 2 * (px * uy - py * ux);
+        ax = ux + qw * tx + (py * tz - pz * ty); ay = uy + qw * ty + (pz * tx - px * tz); az = uz + qw * tz + (px * ty - py * tx);
+      }
+      if (o.v) { s = -1e9; const v = o.v; for (let i = 0; i < v.length; i += 3) { const d = v[i] * ax + v[i + 1] * ay + v[i + 2] * az; if (d > s) s = d; } }
+      else if (o.he) s = o.he[0] * Math.abs(ax) + o.he[1] * Math.abs(ay) + o.he[2] * Math.abs(az);
+      else s = o.hh * Math.abs(ay) + o.r;
+      s += o.t[0] * ux + o.t[1] * uy + o.t[2] * uz;
+      if (s > mx) mx = s;
+    }
+    return p.y + mx * (c.sc || 1);
+  }
+  function regionTriPos(r, y) {
+    const f = state.frame, l = f.loops[r];
+    const holes = f.loops.filter((mm, j) => f.depth[j] === f.depth[r] + 1 && pipPts(l, mm[0][0], mm[0][1]));
+    const V = (q) => q.map((p) => new THREE.Vector2(p[0], p[1]));
+    const verts = l.concat(...holes);
+    const faces = THREE.ShapeUtils.triangulateShape(V(l), holes.map(V));
+    const pos = [];
+    for (const t of faces) for (const k of t) pos.push(verts[k][0], y, verts[k][1]);
+    return pos;
+  }
+  async function fillInstant(reg) {
     if (filling) return;
     unfixAll();
     const f = state.frame;
     if (!f || f.gone || f.carried) { toast('いまは埋められません。'); return; }
-    if (!f.cut.some((c) => c)) { toast('くりぬきのエリアがありません。'); return; }
+    if (typeof reg !== 'number' || reg < 0) reg = -1;
+    if (reg < 0 && !f.cut.some((c) => c)) { toast('埋められる床がありません。'); return; }
+    const inF = reg >= 0 ? (x, z) => regionOf(x, z) === reg : inArea;
+    const inRegion = (c) => { if (reg < 0) return true; const t = c.body.translation(); return regionOf(t.x, t.z) === reg; };
     const R = KINDS[state.kind].rad * ksOf(state.kind), step = R * 2 * 1.02, H = state.wallH;
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
-    f.loops.forEach((l, i) => { if (f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
-    const cells = [], EM = Math.max(R * 0.5, extentOf(state.kind) * 0.8);
-    for (let x = x0 + R * 0.6; x < x1; x += step) for (let z = z0 + R * 0.6; z < z1; z += step) if (inArea(x, z) && inArea(x + EM, z) && inArea(x - EM, z) && inArea(x, z + EM) && inArea(x, z - EM)) cells.push([x, z]);
-    if (!cells.length) { toast('エリアが小さすぎます。'); return; }
+    f.loops.forEach((l, i) => { if (reg >= 0 ? i === reg : f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
+    const mkCells = (EM) => { const out = []; for (let x = x0 + R * 0.6; x < x1; x += step) for (let z = z0 + R * 0.6; z < z1; z += step) if (inF(x, z) && inF(x + EM, z) && inF(x - EM, z) && inF(x, z + EM) && inF(x, z - EM)) out.push([x, z]); return out; };
+    let cells = mkCells(Math.max(R * 0.5, extentOf(state.kind) * 0.8));
+    if (!cells.length) cells = mkCells(R * 0.5);
+    if (!cells.length) { toast('床が小さすぎて、このアイテムは入りません。'); return; }
     filling = true;
     const t0 = performance.now();
     const MAXR = 60, ROUNDCAP = 2500;
     let round = 0, deficit = cells.length, rate = 1;
     const cellIdx = (x, z) => Math.floor((x - x0) / step) * 100003 + Math.floor((z - z0) / step);
     const cellKeys = cells.map(([cx, cz]) => cellIdx(cx, cz));
-    // 各マス(エリアを格子に分けたもの)の高さを測り、足りないマスにだけ積み足す。全マスが枠の高さに届くまで繰り返す
+    const shave = () => { let n = 0; for (const c of all.slice()) if (inRegion(c) && topYOf(c) > H + 0.01) { removeClip(c); n++; } return n; }; // 枠の高さを、わずかでも超えたものは取り除く
+    // 各マス(床を格子に分けたもの)の高さを測り、足りないマスにだけ積み足す。全マスが枠の高さに届くまで繰り返す
     for (; round < MAXR; round++) {
       const topMap = new Map();
       for (const c of all) { const t = c.body.translation(); const k = cellIdx(t.x, t.z); const v = topMap.get(k); if (v === undefined || t.y > v) topMap.set(k, t.y); }
@@ -809,8 +860,8 @@ async function main() {
       for (const nd of need) {
         if (placed >= ROUNDCAP) break;
         const [cx, cz] = cells[nd.i];
-        const m = round === 0 ? Math.max(2, Math.ceil((H + R * 1.6) / step)) : Math.max(1, Math.ceil(rate * (H + R * 0.6 - nd.t) * 1.1));
-        for (let li = 0; li < m && placed < ROUNDCAP; li++) {
+        const mm = round === 0 ? Math.max(2, Math.ceil((H + R * 1.6) / step)) : Math.max(1, Math.ceil(rate * (H + R * 0.6 - nd.t) * 1.1));
+        for (let li = 0; li < mm && placed < ROUNDCAP; li++) {
           const y = nd.t + R + 0.3 + li * step;
           if (addBody(drawColor(), state.kind, { x: cx + (Math.random() - 0.5) * 0.3, y, z: cz + (Math.random() - 0.5) * 0.3 }, randQuat())) placed++;
           if (placed % 150 === 149) { toast(`埋めています… ${round + 1}回目(置いた ${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
@@ -818,16 +869,58 @@ async function main() {
       }
       for (let k = 0; k < 6; k++) { settleNow(700); purgeStray(); toast(`埋めています… ${round + 1}回目・落ち着かせ中(${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
     }
-    // 枠の高さより上にはみ出した分は取り除く
-    for (const c of all.slice()) if (c.body.translation().y > H) removeClip(c);
+    shave();
+    // すきま: 枠の高さに届いていないマスに、1個ずつ足す(高さを超えたものは、また取り除く)
+    for (let g = 0; g < 4 && performance.now() - t0 < 100000; g++) {
+      const topMap = new Map();
+      for (const c of all) { if (!inRegion(c)) continue; const t = c.body.translation(); const k = cellIdx(t.x, t.z); const v = topMap.get(k); const ty = topYOf(c); if (v === undefined || ty > v) topMap.set(k, ty); }
+      let add = 0;
+      cells.forEach(([cx, cz], i) => { const tp = topMap.get(cellKeys[i]); const t = tp === undefined ? 0 : tp; if (t < H - R * 0.9 && addBody(drawColor(), state.kind, { x: cx + (Math.random() - 0.5) * 0.3, y: t + R + 0.3, z: cz + (Math.random() - 0.5) * 0.3 }, randQuat())) add++; });
+      if (!add) break;
+      toast(`すきまを詰めています… ${g + 1}回目(${add}個)`);
+      await new Promise((r) => setTimeout(r, 0));
+      for (let k = 0; k < 3; k++) { settleNow(700); purgeStray(); await new Promise((r) => setTimeout(r, 0)); }
+      shave();
+    }
+    for (let k = 0; k < 4; k++) { settleNow(500); purgeStray(); if (!shave()) break; } // 最後に落ち着かせて、枠の高さを超えたものがないことを確かめる
     purgeStray(); sleepAll();
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
-    state.dirtyAll = true;
+    state.dirtyAll = true; touchAct();
     filling = false;
     const lim = deficit ? '・時間がかかりすぎたので途中まで' : '';
     toast(`枠の高さまで埋めました${lim}(${all.length}個・${round}回で・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
   }
-  $('fillBtn').addEventListener('click', () => { if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } setTimeout(fillInstant, 40); });
+  // 床にカーソルを当てると光り、クリックで、その床に積む/床のアイテムを全部取り除く
+  const hover = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x2f7cf6, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
+  hover.renderOrder = 9; hover.visible = false; scene.add(hover);
+  let hoverKey = '';
+  function setHover(r, remove) {
+    const key = r < 0 ? '' : r + (remove ? 'r' : 'f');
+    if (key === hoverKey) return;
+    hoverKey = key;
+    if (r < 0) { hover.visible = false; return; }
+    hover.geometry.dispose();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(regionTriPos(r, 0.08), 3));
+    hover.geometry = g;
+    hover.material.color.set(remove ? 0xe0392e : 0x2f7cf6);
+    hover.visible = true;
+  }
+  const floorAt = (px, py) => { const g = groundAt(px, py, 0.08); return g ? regionOf(g[0], g[1]) : -1; };
+  async function floorFill(r) {
+    const f = state.frame;
+    if (!f || f.gone || f.carried || filling) return;
+    if (!f.cut[r]) { state.cut[r] = true; buildFrame(true); } // 床として使えるようにする(底板は外れる)
+    await fillInstant(r);
+  }
+  function floorClear(r) {
+    const f = state.frame;
+    if (!f || f.gone || f.carried || filling) return;
+    unfixAll();
+    for (const c of all.slice()) { const t = c.body.translation(); if (regionOf(t.x, t.z) === r) removeClip(c); }
+    state.dirtyAll = true; touchAct();
+  }
+  $('fillBtn').addEventListener('click', () => { if (state.precise) { toast('印刷チェックの間は操作できません。'); return; } setTimeout(() => fillInstant(-1), 40); });
   // 精密表示(確認用): 細かい形に切り替えて見るだけ。操作と物理は止める
   // ---- 回転・移動・ズーム中は簡略表示 + 物理を止める ----
   let orbitT = 0;
@@ -997,26 +1090,9 @@ async function main() {
     if (state.precise && e.button === 0 && ['throw', 'remove', 'lid', 'fill', 'putlid', 'dellid'].includes(state.mode)) { toast('印刷チェックの間は操作できません。'); return; }
     if (['lid', 'fill', 'putlid', 'dellid'].includes(state.mode) && e.button === 0) { holeDown(e); return; }
     if ((state.mode === 'throw' || state.mode === 'remove') && e.button === 0) {
-      if (state.mode === 'throw') {
-        // タップ1回で、指定した数だけ投入する(押し続けない)
-        const n = Math.max(1, Math.min(300, parseInt($('tapN').value) || 1));
-        if (all.length >= MAX_CLIPS) { toast(`アイテムが上限の${MAX_CLIPS}個に達しています。`); return; }
-        // 落ちる様子は見せず、落ち着いた結果だけを出す(砂山のように、いちばん低い所へ流れて積もる)
-        heapThrow(e.clientX, e.clientY, n);
-        settleNow(2500);
-        for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
-        for (let rt = 0; rt < 3; rt++) { // 壁を抜けたものは取り除いて、同じ数だけ置き直す
-          const k = purgeStray(); if (!k) break;
-          heapThrow(e.clientX, e.clientY, k); settleNow(1500);
-        }
-        purgeStray(); sleepAll();
-        for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
-        state.dirtyAll = true; touchAct();
-      } else {
-        state.holding = true;
-        canvas.setPointerCapture(e.pointerId);
-        removeStep(1);
-      }
+      const r = floorAt(e.clientX, e.clientY);
+      if (r < 0) return;
+      if (state.mode === 'throw') floorFill(r); else floorClear(r);
     }
   });
   canvas.addEventListener('pointermove', (e) => { state.ptr.x = e.clientX; state.ptr.y = e.clientY; state.ptr.inside = true; });
@@ -1246,8 +1322,8 @@ async function main() {
     const wantW = Math.max(200, parseInt($('outW').value) || 2000); // 切り抜いたあとの横幅
     const aspect = canvas.clientWidth / canvas.clientHeight;
     const f = state.frame;
-    const keep = { ring: ring.visible, fr: f && f.group.visible, ho: f && f.holeGroup.visible, fi: f && f.fills.visible, sh: floor.visible, pl: f && f.plateGroup.visible };
-    ring.visible = false;
+    const keep = { hv: hover.visible, ring: ring.visible, fr: f && f.group.visible, ho: f && f.holeGroup.visible, fi: f && f.fills.visible, sh: floor.visible, pl: f && f.plateGroup.visible };
+    ring.visible = false; hover.visible = false;
     if (f) {
       if (!$('outFrame').checked) { f.group.visible = false; f.holeGroup.visible = false; }
       f.fills.visible = $('outGround').checked;
@@ -1299,7 +1375,7 @@ async function main() {
     }, 'image/png');
     // 元に戻す
     areaMat.map = checkTex; areaMat.color.set(0xffffff); areaMat.needsUpdate = true;
-    ring.visible = keep.ring;
+    ring.visible = keep.ring; hover.visible = keep.hv;
     if (f) { f.group.visible = keep.fr; f.holeGroup.visible = keep.ho; f.fills.visible = keep.fi; }
     floor.visible = keep.sh;
     if (f) f.plateGroup.visible = keep.pl;
@@ -1467,18 +1543,10 @@ async function main() {
     if (dirty || state.dirtyAll) { for (const e of entries) for (const m of Object.values(e.meshes)) m.instanceMatrix.needsUpdate = true; state.dirtyAll = false; }
     for (let i = all.length - 1; i >= 0; i--) if (all[i].kill) removeClip(all[i]);
 
-    // リング
-    if ((state.mode === 'throw' || state.mode === 'remove') && state.ptr.inside) {
-      const g = pointerGround(true);
-      if (g) {
-        const rad = state.mode === 'throw' ? spreadCm() : removeRadiusCm();
-        ring.visible = true;
-        ring.position.set(g.x, g.y + 0.05, g.z);
-        ring.scale.setScalar(Math.max(rad, 0.2));
-        const ok = state.mode === 'remove' || insideFrame(g.x, g.z);
-        ring.material.color.set(state.mode === 'remove' ? 0xe0392e : ok ? 0x2f7cf6 : 0x999999);
-      } else ring.visible = false;
-    } else ring.visible = false;
+    // 床の光り
+    ring.visible = false;
+    if ((state.mode === 'throw' || state.mode === 'remove') && state.ptr.inside && !state.orbit && !state.precise) setHover(floorAt(state.ptr.x, state.ptr.y), state.mode === 'remove');
+    else setHover(-1);
 
     controls.update();
     renderer.render(scene, camera);
@@ -1531,7 +1599,6 @@ async function main() {
       buildFrame(true);
       syncSize();
       $('lidClear').checked = !!s.lidClear;
-      if (!s.gone) for (const r of s.lids || []) if (state.frame && state.frame.cut[r] && !state.lids[r]) putRegionLid(r);
     }
     for (const q of s.clips || []) restoreClip({ e: q[0], k: q[1], p: { x: q[2], y: q[3], z: q[4] }, r: { x: q[5], y: q[6], z: q[7], w: q[8] }, s: q[9] });
     const f = state.frame;
@@ -1652,7 +1719,7 @@ async function main() {
     spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
     lift: () => { state.frame.lifting = true; }, state, all, camera,
     stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
-    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world,
+    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf,
   };
 
   loadDXFText(sampleDXF(), 'サンプル(丸角の枠+円の島)');
