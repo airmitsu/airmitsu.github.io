@@ -237,7 +237,7 @@ async function main() {
     return list;
   }
   function addBody(entry, kind, pos, rot, sc) {
-    touchAct(); unfixAll();
+    touchAct(); if (!placingNow) unfixAll();
     const K = KINDS[kind];
     sc = sc > 0 ? sc : ksOf(kind);
     if (!K) return null;
@@ -314,12 +314,24 @@ async function main() {
     const CS = 3, top = new Map(), key = (x, z) => Math.floor(x / CS) * 100003 + Math.floor(z / CS);
     for (const c of all) { const k = key(c.x, c.z); const t = top.get(k); if (t === undefined || c.y > t) top.set(k, c.y); }
     for (const c of all) {
-      if (c.fx || c.speed > 1.5 || performance.now() - c.t0 < 2000) continue;
+      if (c.fx || c.st || c.speed > 1.5 || performance.now() - c.t0 < 2000) continue;
       const t = top.get(key(c.x, c.z));
       if (t - c.y > 3 + 2 * (KINDS[c.kind].rad * c.sc)) { c.fx = true; anyFixed = true; c.body.setBodyType(RAPIER.RigidBodyType.Fixed, true); }
     }
   }
   let clearing = false;
+  // 積んだアイテムは、物理のボタンを押す・持ち上げるまで、完全に固定しておく(関係ない所で動かないように)
+  function holdAll() {
+    for (const c of all) {
+      if (c.st) continue;
+      c.fx = false; c.st = true;
+      c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false);
+      c.body.setBodyType(RAPIER.RigidBodyType.Fixed, false);
+    }
+  }
+  function releaseStatic(only) {
+    for (const c of all) if (c.st && (!only || only(c))) { c.st = false; c.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); }
+  }
   function removeClip(c) {
     if (!clearing) unfixAll();
     touchAct();
@@ -774,7 +786,7 @@ async function main() {
     const ys = all.map((c) => c.body.translation().y).sort((m, n) => m - n);
     return ys[Math.min(ys.length - 1, Math.floor(ys.length * q))];
   }
-  let filling = false, fillStop = false, physHold = false;
+  let filling = false, fillStop = false, physHold = false, placingNow = false;
   // ---- 床(閉じた範囲)ごとに、枠の高さまで積む ----
   const supCache = {};
   function supportsOf(kind) {
@@ -928,6 +940,16 @@ async function main() {
     return out;
   })();
   function refreshQ() { const g = world.gravity; world.gravity = { x: 0, y: 0, z: 0 }; world.step(); world.gravity = g; } // 当たり判定の検索用の表を更新する(物理はほとんど進まない)
+  function overlaps(b) { // 置いた形が、ほかのもの(床・壁・アイテム)にめり込んでいないか
+    const n = b.numColliders();
+    for (let i = 0; i < n; i++) {
+      const col = b.collider(i);
+      let hit = false;
+      world.intersectionsWithShape(col.translation(), col.rotation(), col.shape, () => { hit = true; return false; }, undefined, undefined, undefined, b);
+      if (hit) return true;
+    }
+    return false;
+  }
   function putAt(c, x, z, q, y0) {
     const b = c.body;
     b.setTranslation({ x, y: y0, z }, false); b.setRotation(q, false); b.setLinvel(ZERO, false); b.setAngvel(ZERO, false);
@@ -941,7 +963,6 @@ async function main() {
   state.range = null; state.undo = [];
   async function placeInstant(reg, rng) {
     if (filling) return;
-    unfixAll();
     const f = state.frame;
     if (!f || f.gone || f.carried) { toast('いまは積めません。'); return; }
     if (typeof reg !== 'number' || reg < 0) reg = -1;
@@ -957,8 +978,8 @@ async function main() {
     const okPt = (x, z) => inF(x, z) && inF(x + m, z) && inF(x - m, z) && inF(x, z + m) && inF(x, z - m);
     const surf = (x, z) => { const h = world.castRay(new RAPIER.Ray({ x, y: H + 30, z }, DOWN), 80, true); return h ? H + 30 - h.timeOfImpact : 0; };
     const y0 = H + ext + 3, lowLimit = H - Math.max(R * 0.35, 0.3);
-    filling = true; fillStop = false; physHold = true; $('fillRow').style.display = '';
-    refreshQ();
+    filling = true; fillStop = false; physHold = true; placingNow = true; $('fillRow').style.display = '';
+    holdAll(); refreshQ();
     const t0 = performance.now(); let placed = 0, fails = 0, tries = 0; const dbg = window.__plc = { high: 0, nobody: 0, nosweep: 0, over: 0, okpt: 0, ex: [] };
     const MAXFAIL = 60;
     try {
@@ -981,9 +1002,11 @@ async function main() {
         }
         if (!bq || bestTop > H) { if (!bq) dbg.nosweep++; else { dbg.over++; if (dbg.ex.length < 6) dbg.ex.push(['top', bestTop]); } removeClip(c); fails++; continue; }
         putAt(c, bx, bz, bq, y0);
+        if (overlaps(c.body) || c.body.translation().y < -0.05) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); fails++; continue; }
         c.reg0 = regionOf(bx, bz);
-        c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); refreshQ();
+        holdAll(); refreshQ();
         placed++; fails = 0; added.push(c);
+        { let lo = 0; for (const q of all) if (q.body.translation().y < -0.1) lo++; if (lo && !dbg.firstLow) dbg.firstLow = { placed, lo, y: c.body.translation().y, phase: 1 }; }
         if (placed % 20 === 0) { toast(`積んでいます… ${placed}個`); await new Promise((r) => setTimeout(r, 0)); }
       }
       // ねじ込み: 空いている所を1つずつ回り、160通りの向きを全部ためして、入るものを置く
@@ -1004,17 +1027,17 @@ async function main() {
           let bestTop = 1e9, bq = null;
           for (const q of ORI) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop) { bestTop = top; bq = q; } }
           if (!bq) { removeClip(c); dead.add(keyOf(px, pz)); }
-          else { putAt(c, px, pz, bq, y0); c.reg0 = regionOf(px, pz); c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); refreshQ(); placed++; got++; added.push(c); }
+          else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05)) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(px, pz)); }
+          else { c.reg0 = regionOf(px, pz); holdAll(); refreshQ(); placed++; got++; added.push(c); { let lo = 0; for (const q of all) if (q.body.translation().y < -0.1) lo++; if (lo && !dbg.firstLow) dbg.firstLow = { placed, lo, y: c.body.translation().y, phase: 2 }; } }
           if (i % 8 === 7) { toast(`ねじ込んでいます… ${placed}個(${pass + 1}周目・${i + 1}/${pts.length})`); await new Promise((r) => setTimeout(r, 0)); }
         }
         if (!got) break;
       }
     } finally {
-      for (const c of all) { c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); }
-      sleepAll();
+      holdAll();
       for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
       state.dirtyAll = true; touchAct();
-      physHold = false; filling = false; $('fillRow').style.display = 'none';
+      placingNow = false; physHold = false; filling = false; $('fillRow').style.display = 'none';
     }
     const stopped = fillStop; fillStop = false;
     if (added.length) state.undo.push(added);
@@ -1038,7 +1061,6 @@ async function main() {
     if (!f || f.carried || filling) return;
     const list = state.undo.pop();
     if (!list) { toast('戻せる「積む」がありません。'); return; }
-    unfixAll();
     let n = 0;
     for (const c of list) if (all.includes(c)) { removeClip(c); n++; }
     state.dirtyAll = true; touchAct();
@@ -1049,20 +1071,19 @@ async function main() {
   function runPhysics() {
     const f = state.frame;
     if (!f || f.gone || f.carried || filling) return;
-    unfixAll();
     const pr = state.physRange;
-    const outside = pr ? all.filter((c) => { const t = c.body.translation(); return Math.hypot(t.x - pr.x, t.z - pr.z) > pr.r; }) : [];
-    for (const c of outside) c.body.setBodyType(RAPIER.RigidBodyType.Fixed, true); // 範囲の外は、物理の間だけ動かないようにする
-    for (const c of all) if (!outside.includes(c)) c.body.wakeUp();
+    const inside = (c) => { if (!pr) return true; const t = c.body.translation(); return Math.hypot(t.x - pr.x, t.z - pr.z) <= pr.r; };
+    releaseStatic(inside); // 範囲の中だけ(範囲がなければ全部)、物理を動かす
+    const nIn = all.filter((c) => !c.st).length;
+    for (const c of all) if (!c.st) c.body.wakeUp();
     const sec = Math.min(10, Math.max(1, parseFloat($('idleSec').value) || 3));
     settleNow(sec * 1000);
-    for (const c of outside) c.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
-    for (const c of all) { c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); }
-    sleepAll();
+    holdAll();
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
     state.dirtyAll = true; touchAct();
-    toast(pr ? `物理を働かせました(範囲の中だけ・${all.length - outside.length}個)。` : `物理を働かせました(${all.length}個)。`);
+    toast(pr ? `物理を働かせました(範囲の中だけ・${nIn}個)。` : `物理を働かせました(${nIn}個)。`);
   }
+
   // 床にカーソルを当てると光り、クリックで、その床に積む/床のアイテムを全部取り除く
   const hover = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x2f7cf6, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
   hover.renderOrder = 9; hover.visible = false; scene.add(hover);
@@ -1091,7 +1112,6 @@ async function main() {
   function floorClear(r) {
     const f = state.frame;
     if (!f || f.gone || f.carried || filling) return;
-    unfixAll();
     for (const c of all.slice()) { const t = c.body.translation(); if (regionOf(t.x, t.z) === r) removeClip(c); }
     state.dirtyAll = true; touchAct();
   }
@@ -1421,6 +1441,7 @@ async function main() {
       state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, s: c.sc, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; });
       $('restoreBtn').disabled = false; f.carried = true;
       for (const c of all) { c.carried = f.liftP && !inArea(c.x, c.z); c.y0 = c.y; }
+      releaseStatic();
       for (const c of all) c.body.wakeUp();
     }
     f.lifting = !f.lifting;
@@ -1697,7 +1718,7 @@ async function main() {
     const skipSync = state.frozen && !state.dirtyAll;
     for (const c of skipSync ? [] : all) {
       const b = c.body;
-      const sl = b.isSleeping();
+      const sl = c.st || b.isSleeping();
       if (sl && c.synced) continue;
       dirty = true;
       const t = b.translation(), r = b.rotation();
@@ -1783,7 +1804,7 @@ async function main() {
     const f = state.frame;
     state.snap = null; $('restoreBtn').disabled = true; $('liftBtn').disabled = false; $('liftBtn').textContent = '持ち上げる'; $('liftFrame').disabled = $('liftPlate').disabled = false; $('liftFrame').checked = $('liftPlate').checked = true;
     if (f && s.gone) markGone(f, s.lw !== false, s.lp !== false);
-    for (const c of all) c.body.wakeUp();
+    holdAll();
     state.dirtyAll = true;
     if (s.cad && window.__cadRestore) window.__cadRestore(s.cad);
     return true;
@@ -1898,7 +1919,7 @@ async function main() {
     spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
     lift: () => { state.frame.lifting = true; }, state, all, camera,
     stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
-    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf, RAPIER, placeInstant, runPhysics, setRange, undoOnce,
+    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf, RAPIER, placeInstant, runPhysics, holdAll, releaseStatic, setRange, undoOnce,
     gapPct: (reg) => { const H = state.wallH; let n = 0, g = 0; for (let x = -14; x <= 14; x += 0.4) for (let z = -14; z <= 14; z += 0.4) { if (regionOf(x, z) !== reg) continue; n++; const hit = world.castRay(new RAPIER.Ray({ x, y: H + 20, z }, { x: 0, y: -1, z: 0 }), 60, true); const y = hit ? H + 20 - hit.timeOfImpact : 0; if (y < 0.3) g++; } return [n, g]; },
   };
 
