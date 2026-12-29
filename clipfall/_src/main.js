@@ -1010,28 +1010,31 @@ async function main() {
         if (placed % 20 === 0) { toast(`積んでいます… ${placed}個`); await new Promise((r) => setTimeout(r, 0)); }
       }
       // ねじ込み: 空いている所を1つずつ回り、160通りの向きを全部ためして、入るものを置く
-      const sp = Math.max(R * 0.6, 0.3), dead = new Set(), keyOf = (x, z) => Math.round((x - x0) / sp) * 100003 + Math.round((z - z0) / sp);
-      for (let pass = 0; pass < 6 && !fillStop && performance.now() - t0 < 90000; pass++) {
-        const pts = [];
-        for (let x = x0; x <= x1; x += sp) for (let z = z0; z <= z1; z += sp) {
-          if (dead.has(keyOf(x, z)) || !okPt(x, z)) continue;
-          const y = surf(x, z); if (y < lowLimit) pts.push([x, z, y]);
+      // 粗い間隔 → 細かい間隔の順に、空いている所を回る(置き場所が1点ずれるだけで入る隙間も、拾うため)
+      for (const lv of [0.6, 0.35, 0.2]) {
+        const sp = Math.max(R * lv, 0.12), dead = new Set(), keyOf = (x, z) => Math.round((x - x0) / sp) * 100003 + Math.round((z - z0) / sp);
+        for (let pass = 0; pass < 4 && !fillStop && performance.now() - t0 < 90000; pass++) {
+          const pts = [];
+          for (let x = x0; x <= x1; x += sp) for (let z = z0; z <= z1; z += sp) {
+            if (dead.has(keyOf(x, z)) || !okPt(x, z)) continue;
+            const y = surf(x, z); if (y < lowLimit) pts.push([x, z, y]);
+          }
+          pts.sort((a, b) => a[2] - b[2]);
+          let got = 0;
+          for (let i = 0; i < pts.length && !fillStop && performance.now() - t0 < 90000; i++) {
+            const [px, pz] = pts[i];
+            if (surf(px, pz) >= lowLimit) continue;
+            const c = addBody(drawColor(), state.kind, { x: px, y: y0, z: pz }, ORI[0]);
+            if (!c) break;
+            let bestTop = 1e9, bq = null;
+            for (const q of ORI) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop) { bestTop = top; bq = q; } }
+            if (!bq) { removeClip(c); dead.add(keyOf(px, pz)); }
+            else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05)) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(px, pz)); }
+            else { c.reg0 = regionOf(px, pz); holdAll(); refreshQ(); placed++; got++; added.push(c); }
+            if (i % 8 === 7) { toast(`ねじ込んでいます… ${placed}個(間隔${lv}・${pass + 1}周目・${i + 1}/${pts.length})`); await new Promise((r) => setTimeout(r, 0)); }
+          }
+          if (!got) break;
         }
-        pts.sort((a, b) => a[2] - b[2]);
-        let got = 0;
-        for (let i = 0; i < pts.length && !fillStop && performance.now() - t0 < 90000; i++) {
-          const [px, pz] = pts[i];
-          if (surf(px, pz) >= lowLimit) continue;
-          const c = addBody(drawColor(), state.kind, { x: px, y: y0, z: pz }, ORI[0]);
-          if (!c) break;
-          let bestTop = 1e9, bq = null;
-          for (const q of ORI) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop) { bestTop = top; bq = q; } }
-          if (!bq) { removeClip(c); dead.add(keyOf(px, pz)); }
-          else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05)) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(px, pz)); }
-          else { c.reg0 = regionOf(px, pz); holdAll(); refreshQ(); placed++; got++; added.push(c); { let lo = 0; for (const q of all) if (q.body.translation().y < -0.1) lo++; if (lo && !dbg.firstLow) dbg.firstLow = { placed, lo, y: c.body.translation().y, phase: 2 }; } }
-          if (i % 8 === 7) { toast(`ねじ込んでいます… ${placed}個(${pass + 1}周目・${i + 1}/${pts.length})`); await new Promise((r) => setTimeout(r, 0)); }
-        }
-        if (!got) break;
       }
     } finally {
       holdAll();
