@@ -217,6 +217,25 @@ async function main() {
     cd.translation.x *= k; cd.translation.y *= k; cd.translation.z *= k;
     return cd;
   }
+  // 当たり判定の凸包は、点が多いと計算が重いので、64方向でいちばん外側の点だけに減らす(形はほぼ同じ・数が増えても動く)
+  const hullCache = {};
+  const FIB = (() => { const a = []; for (let i = 0; i < 64; i++) { const y = 1 - (2 * (i + 0.5)) / 64, r = Math.sqrt(1 - y * y), th = i * 2.399963; a.push([Math.cos(th) * r, y, Math.sin(th) * r]); } return a; })();
+  function reduceHull(v) {
+    const n = v.length / 3, pick = new Set();
+    for (const d of FIB) { let bi = 0, bv = -1e30; for (let i = 0; i < n; i++) { const s = v[i * 3] * d[0] + v[i * 3 + 1] * d[1] + v[i * 3 + 2] * d[2]; if (s > bv) { bv = s; bi = i; } } pick.add(bi); }
+    const o = new Float32Array(pick.size * 3); let k = 0;
+    for (const i of pick) { o[k++] = v[i * 3]; o[k++] = v[i * 3 + 1]; o[k++] = v[i * 3 + 2]; }
+    return o;
+  }
+  function slimCols(kind, list) {
+    const hc = hullCache[kind] || (hullCache[kind] = []);
+    list.forEach((cd, i) => {
+      if (!cd || !cd.shape || !cd.shape.vertices || cd.shape.vertices.length <= 240) return;
+      if (!hc[i]) hc[i] = reduceHull(cd.shape.vertices);
+      cd.shape.vertices = hc[i];
+    });
+    return list;
+  }
   function addBody(entry, kind, pos, rot, sc) {
     touchAct(); unfixAll();
     const K = KINDS[kind];
@@ -224,12 +243,12 @@ async function main() {
     if (!K) return null;
     const mesh = meshOf(entry, kind), arr = entry.arrs[kind];
     if (arr.length >= CAP) return null;
-    const rb = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setTranslation(pos.x, pos.y, pos.z).setRotation(rot).setLinearDamping(0.05).setAngularDamping(0.7));
-    for (const cd of K.cols()) {
+    const rb = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(!!window.__ccdAll).setTranslation(pos.x, pos.y, pos.z).setRotation(rot).setLinearDamping(0.05).setAngularDamping(0.7));
+    for (const cd of slimCols(kind, K.cols())) {
       if (!cd) { world.removeRigidBody(rb); return null; }
       world.createCollider(scaleDesc(cd, sc).setFriction(K.friction).setRestitution(0.05).setDensity(K.density), rb);
     }
-    const c = { calm: 0, sc, body: rb, entry, kind, mesh, arr, idx: arr.length, gi: all.length, x: pos.x, y: pos.y, z: pos.z, speed: 0, synced: false, t0: performance.now() };
+    const c = { reg0: regionOf(pos.x, pos.z), calm: 0, sc, body: rb, entry, kind, mesh, arr, idx: arr.length, gi: all.length, x: pos.x, y: pos.y, z: pos.z, speed: 0, synced: false, t0: performance.now() };
     if (state.frame && state.frame.carried) { c.carried = !!state.frame.liftP && !inArea(pos.x, pos.z); c.y0 = pos.y; }
     arr.push(c); all.push(c);
     mesh.count = arr.length;
@@ -660,7 +679,7 @@ async function main() {
     const f = state.frame;
     if (!f || f.carried || f.gone || f.lifting) return 0;
     let n = 0;
-    for (const c of all.slice()) { const t = c.body.translation(); if (!inArea(t.x, t.z)) { removeClip(c); n++; } }
+    for (const c of all.slice()) { const t = c.body.translation(); if (!inArea(t.x, t.z) || (c.reg0 >= 0 && regionOf(t.x, t.z) !== c.reg0)) { removeClip(c); n++; } } // 枠の外、または、置いた場所とは別の囲いへ壁を抜けたもの
     window.__purged = (window.__purged || 0) + n;
     return n;
   }
@@ -677,19 +696,26 @@ async function main() {
     const rc = new Map(), regC = (ix, iz) => { const k = key(ix, iz); let v = rc.get(k); if (v === undefined) { v = regionOf((ix + 0.5) * cs, (iz + 0.5) * cs); rc.set(k, v); } return v; };
     const baseOf = (ix, iz) => (state.lids[regC(ix, iz)] ? state.wallH : 0);
     const H0 = (ix, iz) => { const v = hm.get(key(ix, iz)); return v === undefined ? baseOf(ix, iz) : Math.max(v, baseOf(ix, iz)); };
-    const ok = (ix, iz) => { const x = (ix + 0.5) * cs, z = (iz + 0.5) * cs, m = Math.max(cs * 0.5, ext * 0.8); if (cutRegion && regC(ix, iz) !== reg0) return false; return Math.abs(x) <= state.S - 2 && Math.abs(z) <= state.S - 2 && insideFrame(x, z) && insideFrame(x + m, z) && insideFrame(x - m, z) && insideFrame(x, z + m) && insideFrame(x, z - m); }; // 壁にかからない所だけ
+    const Rc = spreadCm(); let relax = false; // タップの〇の範囲(散らばり)の中だけに置く
+    const ok = (ix, iz) => { const x = (ix + 0.5) * cs, z = (iz + 0.5) * cs, m = Math.max(cs * 0.5, ext * 0.5); if (cutRegion && regC(ix, iz) !== reg0) return false; if (!relax && Math.hypot(x - g.x, z - g.z) > Math.max(Rc - cs * 0.5, 0) && !(ix === Math.floor(g.x / cs) && iz === Math.floor(g.z / cs))) return false; return Math.abs(x) <= state.S - 2 && Math.abs(z) <= state.S - 2 && insideFrame(x, z) && insideFrame(x + m, z) && insideFrame(x - m, z) && insideFrame(x, z + m) && insideFrame(x, z - m); }; // 壁にかからない所だけ
     const inc = 1 / (0.5 / (ks * ks * ks) * cs * cs); // 1個で上がる高さの目安
     const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
     for (let i = 0; i < n; i++) {
+      relax = false;
       let ix = Math.floor(g.x / cs), iz = Math.floor(g.z / cs);
-      if (!ok(ix, iz)) { let best = null; for (let r = 1; r < 14 && !best; r++) for (let dx = -r; dx <= r && !best; dx++) for (let dz = -r; dz <= r; dz++) if ((Math.abs(dx) === r || Math.abs(dz) === r) && ok(ix + dx, iz + dz)) { best = [ix + dx, iz + dz]; break; } if (!best) return; [ix, iz] = best; }
+      if (!ok(ix, iz)) {
+        let best = null;
+        for (const rl of [false, true]) { relax = rl; for (let r = 1; r < 14 && !best; r++) for (let dx = -r; dx <= r && !best; dx++) for (let dz = -r; dz <= r; dz++) if ((Math.abs(dx) === r || Math.abs(dz) === r) && ok(ix + dx, iz + dz)) { best = [ix + dx, iz + dz]; break; } if (best) break; }
+        if (!best) { relax = false; return; } [ix, iz] = best;
+      }
       for (let st = 0; st < 400; st++) {
         const h = H0(ix, iz); let bh = h - 0.5 * ks, cand = [];
         for (const [dx, dz] of NB) { const jx = ix + dx, jz = iz + dz; if (!ok(jx, jz)) continue; const hh = H0(jx, jz); if (hh < bh - 1e-9) { bh = hh; cand = [[jx, jz]]; } else if (hh <= bh + 1e-9 && hh < h - 0.5 * ks) cand.push([jx, jz]); }
         if (!cand.length) break;
         [ix, iz] = cand[Math.floor(Math.random() * cand.length)];
       }
-      const sx = (ix + 0.2 + Math.random() * 0.6) * cs, sz = (iz + 0.2 + Math.random() * 0.6) * cs;
+      let sx = (ix + 0.2 + Math.random() * 0.6) * cs, sz = (iz + 0.2 + Math.random() * 0.6) * cs;
+      if (!relax) { const d = Math.hypot(sx - g.x, sz - g.z); if (d > Rc) { sx = g.x + (sx - g.x) * Rc / d; sz = g.z + (sz - g.z) * Rc / d; } }
       const near = [];
       for (const c of all) { const dx = c.x - sx, dz = c.z - sz; if (dx * dx + dz * dz < thr) near.push(c); }
       const base = H0(ix, iz) + 0.6 + 0.8 * ks;
@@ -697,7 +723,7 @@ async function main() {
         const sy = base + h * 0.45 * ks;
         let bad = false;
         for (const c of near) { const dx = c.x - sx, dy = c.y - sy, dz = c.z - sz; if (dx * dx + dy * dy + dz * dz < thr) { bad = true; break; } }
-        if (!bad) { if (spawnClip(sx, sy, sz)) { hm.set(key(ix, iz), Math.max(H0(ix, iz), sy + 0.45 * ks)); } break; }
+        if (!bad) { if (spawnClip(sx, sy, sz)) { window.__spawnMax = Math.max(window.__spawnMax || 0, Math.hypot(sx - g.x, sz - g.z)); hm.set(key(ix, iz), Math.max(H0(ix, iz), sy + 0.45 * ks)); } break; }
       }
     }
   }
@@ -728,12 +754,16 @@ async function main() {
   function settleNow(maxMs) {
     const t0 = performance.now(), dt0 = world.timestep;
     world.timestep = 1 / 80;
+    for (const c of all) if (!c.fx) c.body.enableCcd(true); // 落ち着かせている間だけ、壁抜け防止の細かい判定を使う
     for (let i = 0; i < 2000 && performance.now() - t0 < maxMs; i++) {
       world.step();
       if (i % 15 === 14) { let mx = 0; for (const c of all) { if (c.fx) continue; const v = c.body.linvel(); const q = v.x * v.x + v.y * v.y + v.z * v.z; if (q > mx) mx = q; } if (mx < 4 && i > 45) break; }
     }
     world.timestep = dt0;
+    window.__settle = { ms: Math.round(performance.now() - t0), n: all.length };
+    for (const c of all) c.body.enableCcd(false);
   }
+  function sleepAll() { for (const c of all) { c.speed = 0; if (!c.fx) c.body.sleep(); } } // 落ち着いたものは眠らせて、何かが触れるまで計算しない
   function topOfPile() {
     let t = 0;
     for (const c of all) { const y = c.body.translation().y; if (y > t) t = y; }
@@ -790,7 +820,7 @@ async function main() {
     }
     // 枠の高さより上にはみ出した分は取り除く
     for (const c of all.slice()) if (c.body.translation().y > H) removeClip(c);
-    purgeStray();
+    purgeStray(); sleepAll();
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
     state.dirtyAll = true;
     filling = false;
@@ -844,11 +874,11 @@ async function main() {
   const lidMsg = (t) => { $('holeMsg').textContent = t; };
   const say = (t) => { if (state.mode === "putlid" || state.mode === "dellid") toast(t); else lidMsg(t); };
 
-  function groundAt(px, py) {
+  function groundAt(px, py, h) {
     setRay(px, py);
     const o = ray.ray.origin, d = ray.ray.direction;
     if (d.y >= -1e-6) return null;
-    const t = (0.3 - o.y) / d.y;
+    const t = ((h === undefined ? 0.3 : h) - o.y) / d.y;
     return [o.x + d.x * t, o.z + d.z * t];
   }
   // ---------- 蓋(くりぬいた場所の上端に、一時的に板をかぶせる。外すと、その上のアイテムは消える) ----------
@@ -890,12 +920,23 @@ async function main() {
     delete state.lids[r]; unfixAll(); touchAct(); state.dirtyAll = true;
     return n;
   }
+  function setLidHeight(H) { // 枠の高さを変えたら、蓋も上端に合わせて動かす(上に乗っているものもいっしょに)
+    for (const r of Object.keys(state.lids || {})) {
+      const L = state.lids[r], dy = H - L.H;
+      if (Math.abs(dy) < 1e-9) continue;
+      for (const c of all) { const t = c.body.translation(); if (t.y > L.H && regionOf(t.x, t.z) === +r) { c.body.setTranslation({ x: t.x, y: t.y + dy, z: t.z }, true); c.y = t.y + dy; c.synced = false; } }
+      const t = L.body.translation(); L.body.setTranslation({ x: t.x, y: t.y + dy, z: t.z }, true);
+      L.mesh.position.y += dy; L.H = H;
+    }
+    unfixAll(); touchAct(); state.dirtyAll = true;
+  }
   function removeAllLids() { for (const r of Object.keys(state.lids || {})) dropLid(+r, false); }
   function holeDown(e) {
     const f = state.frame;
     if (!f) return;
     if (f.carried || f.gone) { say('持ち上げ始めたあとは変更できません。「外す前に戻す」を押してね。'); return; }
-    const g = groundAt(e.clientX, e.clientY);
+    const lidMode = state.mode === 'putlid' || state.mode === 'dellid';
+    const g = groundAt(e.clientX, e.clientY, lidMode ? state.wallH : undefined); // 蓋は枠の上端の高さで狙う
     if (!g) return;
     let best = -1, bd = -1;
     f.loops.forEach((l, i) => { if (f.depth[i] > bd && pipPts(l, g[0], g[1])) { best = i; bd = f.depth[i]; } });
@@ -964,7 +1005,12 @@ async function main() {
         heapThrow(e.clientX, e.clientY, n);
         settleNow(2500);
         for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
-        purgeStray();
+        for (let rt = 0; rt < 3; rt++) { // 壁を抜けたものは取り除いて、同じ数だけ置き直す
+          const k = purgeStray(); if (!k) break;
+          heapThrow(e.clientX, e.clientY, k); settleNow(1500);
+        }
+        purgeStray(); sleepAll();
+        for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
         state.dirtyAll = true; touchAct();
       } else {
         state.holding = true;
@@ -1077,7 +1123,7 @@ async function main() {
     if (state.frame && (state.frame.carried || state.frame.gone)) { toast('持ち上げ始めたあとは調整できません。'); return; }
     state.wallH = v;
     const f = state.frame;
-    if (!f) buildFrame(); else if (!f.gone) makeWalls(f);
+    if (!f) buildFrame(); else if (!f.gone) { makeWalls(f); setLidHeight(v); }
   });
   $('wallOp').addEventListener('input', applyWallOpacity);
   $('clear').addEventListener('click', clearClips);
@@ -1097,7 +1143,7 @@ async function main() {
     for (const c of all) c.body.wakeUp();
     settleNow(4000);
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
-    state.frozen = false; state.dirtyAll = true; touchAct();
+    sleepAll(); state.frozen = false; state.dirtyAll = true; touchAct();
     toast('再描画しました。');
   });
   $('shakeBtn').addEventListener('click', () => {
@@ -1606,7 +1652,7 @@ async function main() {
     spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
     lift: () => { state.frame.lifting = true; }, state, all, camera,
     stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
-    saveNow, snapshot, applySnapshot, insideFrame, inArea,
+    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world,
   };
 
   loadDXFText(sampleDXF(), 'サンプル(丸角の枠+円の島)');
