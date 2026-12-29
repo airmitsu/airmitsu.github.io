@@ -813,6 +813,7 @@ async function main() {
 
   // ---------- くりぬき/中抜きの描き足し ----------
   const lidMsg = (t) => { $('holeMsg').textContent = t; };
+  const say = (t) => { if (state.mode === "putlid" || state.mode === "dellid") toast(t); else lidMsg(t); };
 
   function groundAt(px, py) {
     setRay(px, py);
@@ -862,27 +863,27 @@ async function main() {
   function holeDown(e) {
     const f = state.frame;
     if (!f) return;
-    if (f.carried || f.gone) { lidMsg('持ち上げ始めたあとは変更できません。「外す前に戻す」を押してね。'); return; }
+    if (f.carried || f.gone) { say('持ち上げ始めたあとは変更できません。「外す前に戻す」を押してね。'); return; }
     const g = groundAt(e.clientX, e.clientY);
     if (!g) return;
     let best = -1, bd = -1;
     f.loops.forEach((l, i) => { if (f.depth[i] > bd && pipPts(l, g[0], g[1])) { best = i; bd = f.depth[i]; } });
-    if (best < 0) { lidMsg('壁で囲まれたエリアの中をクリックしてね。'); return; }
+    if (best < 0) { say('壁で囲まれたエリアの中をクリックしてね。'); return; }
     if (state.mode === 'putlid' || state.mode === 'dellid') {
       if (state.mode === 'putlid') {
-        if (!f.cut[best]) { lidMsg('くりぬいた場所(アイテムが入る所)だけ、蓋ができます。'); return; }
-        if (state.lids[best]) { lidMsg('もう蓋がしてあります。'); return; }
-        unfixAll(); touchAct(); putRegionLid(best); lidMsg('蓋をしました。上に投入できます。');
+        if (!f.cut[best]) { say('くりぬいた場所(アイテムが入る所)だけ、蓋ができます。'); return; }
+        if (state.lids[best]) { say('もう蓋がしてあります。'); return; }
+        unfixAll(); touchAct(); putRegionLid(best); say('蓋をしました。上に投入できます。');
       } else {
-        if (!state.lids[best]) { lidMsg('ここには蓋がありません。'); return; }
-        const n = dropLid(best, true); lidMsg(n ? `蓋を外しました。上の${n}個は消えました。` : '蓋を外しました。上にはありませんでした。');
+        if (!state.lids[best]) { say('ここには蓋がありません。'); return; }
+        const n = dropLid(best, true); say(n ? `蓋を外しました。上の${n}個は消えました。` : '蓋を外しました。上にはありませんでした。');
       }
       return;
     }
     state.cut[best] = state.mode === 'lid';
     buildFrame(true);
     for (const c of all) c.body.wakeUp();
-    lidMsg(state.cut[best] ? 'くりぬきました(アイテムが残る場所)。' : '埋めました(容器の底板が残り、枠といっしょに持ち上がります)。');
+    say(state.cut[best] ? 'くりぬきました(アイテムが残る場所)。' : '埋めました(容器の底板が残り、枠といっしょに持ち上がります)。');
   }
   $('lidColor').addEventListener('input', () => lidMat.color.set($('lidColor').value));
   $('contain').addEventListener('change', () => { const f = state.frame; if (f && !f.gone) makeWalls(f); });

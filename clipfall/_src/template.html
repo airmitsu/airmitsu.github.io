@@ -99,7 +99,6 @@ body.cadmode #cadFrame{display:block}
 
 <details class="acc" id="st3"><summary><span class="n">3</span>くりぬきを設定する</summary><div class="sec">
   <div class="row"><button data-mode="lid" style="flex:1">くりぬく</button><button data-mode="fill" style="flex:1">埋める</button></div>
-  <div class="row"><button data-mode="putlid" style="flex:1">蓋をする</button><button data-mode="dellid" style="flex:1">蓋を外す</button></div>
   <div class="small" id="holeMsg"></div>
 </div></details>
 
@@ -134,6 +133,7 @@ body.cadmode #cadFrame{display:block}
   <div class="mh"><svg width="22" height="30" viewBox="0 0 22 30"><rect x="9" y="3.5" width="4" height="7" rx="2" fill="#2f7cf6"/><rect x="1" y="1" width="20" height="28" rx="10" fill="none" stroke="#556" stroke-width="1.4"/><line x1="1" y1="12" x2="21" y2="12" stroke="#556" stroke-width="1.2"/><line x1="11" y1="1" x2="11" y2="12" stroke="#556" stroke-width="1.2"/></svg><span>中ボタン = パン</span></div>
   <div class="mh"><svg width="32" height="30" viewBox="0 0 32 30"><rect x="9" y="3.5" width="4" height="7" rx="2" fill="#2f7cf6"/><rect x="1" y="1" width="20" height="28" rx="10" fill="none" stroke="#556" stroke-width="1.4"/><line x1="1" y1="12" x2="21" y2="12" stroke="#556" stroke-width="1.2"/><line x1="11" y1="1" x2="11" y2="12" stroke="#556" stroke-width="1.2"/><path d="M27 8 L24 12 L30 12 Z M27 22 L24 18 L30 18 Z" fill="#2f7cf6"/></svg><span>ホイール = 拡大縮小</span></div>
   <div class="row modes"><button data-mode="throw" class="on">投入</button><button data-mode="remove">取り除く</button><button data-mode="pan">パン</button><button data-mode="camera">回転</button></div>
+  <div class="row modes"><button data-mode="putlid">蓋をする</button><button data-mode="dellid">蓋を外す</button></div>
   <label><span class="t">1タップの投入数</span><input id="tapN" type="number" min="1" max="300" step="1" value="20"><span class="small">個</span></label>
   <label><span class="t">散らばり</span><input id="spread" type="range" min="0.5" max="5" step="0.5" value="0.5"><span class="lblv" id="spreadLbl"></span></label>
   <label><span class="t">除去の半径</span><input id="rradius" type="range" min="1" max="6" step="1" value="2"><span class="lblv" id="rradLbl"></span></label>
