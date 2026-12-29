@@ -637,19 +637,47 @@ async function main() {
     }
     return { x, y, z };
   }
+  const extCache = {};
+  function extentOf(kind) { // アイテムの中心から、いちばん遠い所までの距離(倍率込み)
+    if (extCache[kind] === undefined) {
+      let e = KINDS[kind].rad;
+      try {
+        for (const cd of KINDS[kind].cols()) {
+          if (!cd) continue;
+          const sh = cd.shape, t = cd.translation || { x: 0, y: 0, z: 0 };
+          let r = 0;
+          if (sh.vertices) for (let q = 0; q + 2 < sh.vertices.length; q += 3) r = Math.max(r, Math.hypot(sh.vertices[q], sh.vertices[q + 1], sh.vertices[q + 2]));
+          else if (sh.halfExtents) r = Math.hypot(sh.halfExtents.x, sh.halfExtents.y, sh.halfExtents.z);
+          else r = (sh.radius || 0) + (sh.halfHeight || 0);
+          e = Math.max(e, r + Math.hypot(t.x, t.y, t.z));
+        }
+      } catch (err) { /* 半径で代用 */ }
+      extCache[kind] = e;
+    }
+    return extCache[kind] * ksOf(kind);
+  }
+  function purgeStray() { // 万一、壁を抜けて枠の外へ出たものを取り除く
+    const f = state.frame;
+    if (!f || f.carried || f.gone || f.lifting) return 0;
+    let n = 0;
+    for (const c of all.slice()) { const t = c.body.translation(); if (!inArea(t.x, t.z)) { removeClip(c); n++; } }
+    window.__purged = (window.__purged || 0) + n;
+    return n;
+  }
   function heapThrow(px, py, n) {
     unfixAll();
     const g = pointerGround(false, px, py);
     if (!g) return;
     const ks = Math.max(0.15, KINDS[state.kind].rad * ksOf(state.kind) / 1.75), thr = 5.3 * ks * ks;
     const cs = 2.8 * ks, key = (ix, iz) => ix * 100003 + iz;
+    const ext = extentOf(state.kind);
     const hm = new Map();
     for (const c of all) { const k = key(Math.floor(c.x / cs), Math.floor(c.z / cs)); const h = c.y + 0.3 * ks; if (h > (hm.get(k) || 0)) hm.set(k, h); }
     const reg0 = regionOf(g.x, g.z), cutRegion = reg0 >= 0 && state.frame.cut[reg0];
     const rc = new Map(), regC = (ix, iz) => { const k = key(ix, iz); let v = rc.get(k); if (v === undefined) { v = regionOf((ix + 0.5) * cs, (iz + 0.5) * cs); rc.set(k, v); } return v; };
     const baseOf = (ix, iz) => (state.lids[regC(ix, iz)] ? state.wallH : 0);
     const H0 = (ix, iz) => { const v = hm.get(key(ix, iz)); return v === undefined ? baseOf(ix, iz) : Math.max(v, baseOf(ix, iz)); };
-    const ok = (ix, iz) => { const x = (ix + 0.5) * cs, z = (iz + 0.5) * cs, m = cs * 0.5; if (cutRegion && regC(ix, iz) !== reg0) return false; return Math.abs(x) <= state.S - 2 && Math.abs(z) <= state.S - 2 && insideFrame(x, z) && insideFrame(x + m, z) && insideFrame(x - m, z) && insideFrame(x, z + m) && insideFrame(x, z - m); }; // 壁にかからない所だけ
+    const ok = (ix, iz) => { const x = (ix + 0.5) * cs, z = (iz + 0.5) * cs, m = Math.max(cs * 0.5, ext * 0.8); if (cutRegion && regC(ix, iz) !== reg0) return false; return Math.abs(x) <= state.S - 2 && Math.abs(z) <= state.S - 2 && insideFrame(x, z) && insideFrame(x + m, z) && insideFrame(x - m, z) && insideFrame(x, z + m) && insideFrame(x, z - m); }; // 壁にかからない所だけ
     const inc = 1 / (0.5 / (ks * ks * ks) * cs * cs); // 1個で上がる高さの目安
     const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
     for (let i = 0; i < n; i++) {
@@ -726,8 +754,8 @@ async function main() {
     const R = KINDS[state.kind].rad * ksOf(state.kind), step = R * 2 * 1.02, H = state.wallH;
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     f.loops.forEach((l, i) => { if (f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
-    const cells = [];
-    for (let x = x0 + R * 0.6; x < x1; x += step) for (let z = z0 + R * 0.6; z < z1; z += step) if (inArea(x, z) && inArea(x + R * 0.5, z) && inArea(x - R * 0.5, z) && inArea(x, z + R * 0.5) && inArea(x, z - R * 0.5)) cells.push([x, z]);
+    const cells = [], EM = Math.max(R * 0.5, extentOf(state.kind) * 0.8);
+    for (let x = x0 + R * 0.6; x < x1; x += step) for (let z = z0 + R * 0.6; z < z1; z += step) if (inArea(x, z) && inArea(x + EM, z) && inArea(x - EM, z) && inArea(x, z + EM) && inArea(x, z - EM)) cells.push([x, z]);
     if (!cells.length) { toast('エリアが小さすぎます。'); return; }
     filling = true;
     const t0 = performance.now();
@@ -758,10 +786,11 @@ async function main() {
           if (placed % 150 === 149) { toast(`埋めています… ${round + 1}回目(置いた ${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
         }
       }
-      for (let k = 0; k < 6; k++) { settleNow(700); toast(`埋めています… ${round + 1}回目・落ち着かせ中(${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
+      for (let k = 0; k < 6; k++) { settleNow(700); purgeStray(); toast(`埋めています… ${round + 1}回目・落ち着かせ中(${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
     }
     // 枠の高さより上にはみ出した分は取り除く
     for (const c of all.slice()) if (c.body.translation().y > H) removeClip(c);
+    purgeStray();
     for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
     state.dirtyAll = true;
     filling = false;
@@ -935,7 +964,7 @@ async function main() {
         heapThrow(e.clientX, e.clientY, n);
         settleNow(2500);
         for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
-        { const fr0 = state.frame; if (fr0 && !fr0.carried && !fr0.gone && !fr0.lifting) for (const c of all.slice()) if (!inArea(c.x, c.z)) removeClip(c); } // 万一壁を抜けたものは取り除く
+        purgeStray();
         state.dirtyAll = true; touchAct();
       } else {
         state.holding = true;
