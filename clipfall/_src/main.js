@@ -320,7 +320,7 @@ async function main() {
 
   // ---------- 枠 ----------
   function disposeFrame() {
-    if (state.lid) removeLid(false);
+    removeAllLids();
     const f = state.frame;
     if (!f) return;
     if (f.body) world.removeRigidBody(f.body);
@@ -645,8 +645,11 @@ async function main() {
     const cs = 2.8 * ks, key = (ix, iz) => ix * 100003 + iz;
     const hm = new Map();
     for (const c of all) { const k = key(Math.floor(c.x / cs), Math.floor(c.z / cs)); const h = c.y + 0.3 * ks; if (h > (hm.get(k) || 0)) hm.set(k, h); }
-    const baseH = state.lid ? state.wallH : 0, H0 = (ix, iz) => hm.get(key(ix, iz)) || baseH;
-    const ok = (ix, iz) => { const x = (ix + 0.5) * cs, z = (iz + 0.5) * cs, m = cs * 0.5; return Math.abs(x) <= state.S - 2 && Math.abs(z) <= state.S - 2 && insideFrame(x, z) && insideFrame(x + m, z) && insideFrame(x - m, z) && insideFrame(x, z + m) && insideFrame(x, z - m); }; // 壁にかからない所だけ
+    const reg0 = regionOf(g.x, g.z), cutRegion = reg0 >= 0 && state.frame.cut[reg0];
+    const rc = new Map(), regC = (ix, iz) => { const k = key(ix, iz); let v = rc.get(k); if (v === undefined) { v = regionOf((ix + 0.5) * cs, (iz + 0.5) * cs); rc.set(k, v); } return v; };
+    const baseOf = (ix, iz) => (state.lids[regC(ix, iz)] ? state.wallH : 0);
+    const H0 = (ix, iz) => { const v = hm.get(key(ix, iz)); return v === undefined ? baseOf(ix, iz) : Math.max(v, baseOf(ix, iz)); };
+    const ok = (ix, iz) => { const x = (ix + 0.5) * cs, z = (iz + 0.5) * cs, m = cs * 0.5; if (cutRegion && regC(ix, iz) !== reg0) return false; return Math.abs(x) <= state.S - 2 && Math.abs(z) <= state.S - 2 && insideFrame(x, z) && insideFrame(x + m, z) && insideFrame(x - m, z) && insideFrame(x, z + m) && insideFrame(x, z - m); }; // 壁にかからない所だけ
     const inc = 1 / (0.5 / (ks * ks * ks) * cs * cs); // 1個で上がる高さの目安
     const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
     for (let i = 0; i < n; i++) {
@@ -818,6 +821,44 @@ async function main() {
     const t = (0.3 - o.y) / d.y;
     return [o.x + d.x * t, o.z + d.z * t];
   }
+  // ---------- 蓋(くりぬいた場所の上端に、一時的に板をかぶせる。外すと、その上のアイテムは消える) ----------
+  state.lids = {};
+  function regionOf(x, z) {
+    const f = state.frame; if (!f) return -1;
+    let best = -1, bd = -1;
+    f.loops.forEach((l, i) => { if (f.depth[i] > bd && pipPts(l, x, z)) { best = i; bd = f.depth[i]; } });
+    return best;
+  }
+  function putRegionLid(r) {
+    const f = state.frame, H = state.wallH, T = 0.3;
+    const l = f.loops[r];
+    const holes = f.loops.filter((m, j) => f.depth[j] === f.depth[r] + 1 && pipPts(l, m[0][0], m[0][1]));
+    const V = (q) => q.map((p) => new THREE.Vector2(p[0], p[1]));
+    const verts = l.concat(...holes);
+    const faces = THREE.ShapeUtils.triangulateShape(V(l), holes.map(V));
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    const pos = [];
+    for (const t of faces) {
+      const v = [];
+      for (const k of t) { const p = verts[k]; v.push(p[0], H - T, p[1], p[0], H, p[1]); pos.push(p[0], H, p[1]); }
+      const cd = RAPIER.ColliderDesc.convexHull(new Float32Array(v));
+      if (cd) world.createCollider(cd.setFriction(0.6), body);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x8fb0e8, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }));
+    scene.add(mesh);
+    state.lids[r] = { body, mesh, H };
+  }
+  function dropLid(r, del) {
+    const L = state.lids[r]; if (!L) return 0;
+    let n = 0;
+    if (del) for (const c of all.slice()) { const t = c.body.translation(); if (t.y > L.H && regionOf(t.x, t.z) === r) { removeClip(c); n++; } }
+    world.removeRigidBody(L.body); scene.remove(L.mesh); L.mesh.geometry.dispose(); L.mesh.material.dispose();
+    delete state.lids[r]; unfixAll(); touchAct(); state.dirtyAll = true;
+    return n;
+  }
+  function removeAllLids() { for (const r of Object.keys(state.lids || {})) dropLid(+r, false); }
   function holeDown(e) {
     const f = state.frame;
     if (!f) return;
@@ -827,6 +868,17 @@ async function main() {
     let best = -1, bd = -1;
     f.loops.forEach((l, i) => { if (f.depth[i] > bd && pipPts(l, g[0], g[1])) { best = i; bd = f.depth[i]; } });
     if (best < 0) { lidMsg('壁で囲まれたエリアの中をクリックしてね。'); return; }
+    if (state.mode === 'putlid' || state.mode === 'dellid') {
+      if (state.mode === 'putlid') {
+        if (!f.cut[best]) { lidMsg('くりぬいた場所(アイテムが入る所)だけ、蓋ができます。'); return; }
+        if (state.lids[best]) { lidMsg('もう蓋がしてあります。'); return; }
+        unfixAll(); touchAct(); putRegionLid(best); lidMsg('蓋をしました。上に投入できます。');
+      } else {
+        if (!state.lids[best]) { lidMsg('ここには蓋がありません。'); return; }
+        const n = dropLid(best, true); lidMsg(n ? `蓋を外しました。上の${n}個は消えました。` : '蓋を外しました。上にはありませんでした。');
+      }
+      return;
+    }
     state.cut[best] = state.mode === 'lid';
     buildFrame(true);
     for (const c of all) c.body.wakeUp();
@@ -869,8 +921,8 @@ async function main() {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('pointerdown', (e) => {
     state.ptr.x = e.clientX; state.ptr.y = e.clientY; state.ptr.inside = true;
-    if (state.precise && e.button === 0 && ['throw', 'remove', 'lid', 'fill'].includes(state.mode)) { toast('印刷チェックの間は操作できません。'); return; }
-    if ((state.mode === 'lid' || state.mode === 'fill') && e.button === 0) { holeDown(e); return; }
+    if (state.precise && e.button === 0 && ['throw', 'remove', 'lid', 'fill', 'putlid', 'dellid'].includes(state.mode)) { toast('印刷チェックの間は操作できません。'); return; }
+    if (['lid', 'fill', 'putlid', 'dellid'].includes(state.mode) && e.button === 0) { holeDown(e); return; }
     if ((state.mode === 'throw' || state.mode === 'remove') && e.button === 0) {
       if (state.mode === 'throw') {
         // タップ1回で、指定した数だけ投入する(押し続けない)
@@ -1005,37 +1057,6 @@ async function main() {
     state.snap = null;
     $('restoreBtn').disabled = true;
     toast('外す前の状態に戻しました。');
-  });
-  // 一時的な蓋: 枠の上端の高さに板を置く。外すと、その上に乗っていたアイテムは消える
-  function lidRect() {
-    const f = state.frame; if (!f) return null;
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    f.loops.forEach((l, i) => { if (!f.cut[i]) return; for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
-    return isFinite(x0) ? { x0, x1, z0, z1 } : null;
-  }
-  function putLid() {
-    const f = state.frame, r = lidRect(); if (!f || !r) { toast('枠がありません。'); return; }
-    unfixAll(); touchAct();
-    const H = state.wallH, T = 0.3, w = r.x1 - r.x0, d = r.z1 - r.z0, cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
-    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(cx, H - T / 2, cz));
-    world.createCollider(RAPIER.ColliderDesc.cuboid(w / 2, T / 2, d / 2).setFriction(0.6), body);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, T, d), new THREE.MeshBasicMaterial({ color: 0x8fb0e8, transparent: true, opacity: 0.45, depthWrite: false }));
-    mesh.position.set(cx, H - T / 2, cz); scene.add(mesh);
-    state.lid = { body, mesh, r, H };
-    $('lidBtn').textContent = '蓋を外す';
-  }
-  function removeLid(del) {
-    const L = state.lid; if (!L) return;
-    let n = 0;
-    if (del) for (const c of all.slice()) { const t = c.body.translation(); if (t.y > L.H && t.x >= L.r.x0 && t.x <= L.r.x1 && t.z >= L.r.z0 && t.z <= L.r.z1) { removeClip(c); n++; } }
-    world.removeRigidBody(L.body); scene.remove(L.mesh); L.mesh.geometry.dispose(); L.mesh.material.dispose();
-    state.lid = null; unfixAll(); touchAct(); state.dirtyAll = true;
-    const b = $('lidBtn'); if (b) b.textContent = '蓋をする';
-    if (del) toast(n ? `蓋の上の${n}個を消しました。` : '蓋の上にはありませんでした。');
-  }
-  $('lidBtn').addEventListener('click', () => {
-    if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
-    if (state.lid) removeLid(true); else putLid();
   });
   $('redrawBtn').addEventListener('click', () => {
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
