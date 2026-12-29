@@ -972,7 +972,7 @@ async function main() {
     const pa = best + Math.PI / 2, side = (sg) => { let d = 0; while (d < 4 && inR(px + sg * (d + 0.05) * Math.cos(pa), pz + sg * (d + 0.05) * Math.sin(pa))) d += 0.05; return d; };
     const sh = (side(1) - side(-1)) / 2, x = px + sh * Math.cos(pa), z = pz + sh * Math.sin(pa);
     const yaws = []; for (const off of [0, -0.04, 0.04]) for (let k = 0; k < 4; k++) yaws.push(-best + off + k * Math.PI / 2);
-    return { x: inR(x, z) ? x : px, z: inR(x, z) ? z : pz, list: mkOriYaws(yaws, [0, 45, 90, 135, 180], [0, 90]) };
+    return { x: inR(x, z) ? x : px, z: inR(x, z) ? z : pz, w: side(1) + side(-1), nx: Math.cos(pa), nz: Math.sin(pa), list: mkOriYaws(yaws, [0, 45, 90, 135, 180], [0, 90]) };
   };
   const overlapsAt = (c) => overlaps(c.body) || c.body.translation().y < -0.05;
   function refreshQ() { const g = world.gravity; world.gravity = { x: 0, y: 0, z: 0 }; world.step(); world.gravity = g; } // 当たり判定の検索用の表を更新する(物理はほとんど進まない)
@@ -996,6 +996,17 @@ async function main() {
     world.propagateModifiedBodyPositionsToColliders();
     return topYOf(c);
   }
+  window.__why = (x, z) => { // 調査用: 各向きで、何にめり込むか
+    const H = state.wallH, y0 = H + extentOf(state.kind) + 3, c = addBody(drawColor(), state.kind, { x, y: y0, z }, ORI[0]); if (!c) return null;
+    refreshQ(); const agg = {}; let free = 0, okTop = 0;
+    for (const q of ORI) {
+      const t = putAt(c, x, z, q, y0); if (t === null) continue; if (t <= H) okTop++;
+      const b = c.body; let any = false;
+      for (let i = 0; i < b.numColliders(); i++) { const col = b.collider(i); world.intersectionsWithShape(col.translation(), col.rotation(), col.shape, (o) => { any = true; const pb = o.parent(); const k = (pb ? pb.bodyType() : 'none') + ':' + (pb ? pb.handle : '-') ; agg[k] = (agg[k] || 0) + 1; return true; }, undefined, undefined, undefined, b); }
+      if (!any) free++;
+    }
+    removeClip(c); return { free, okTop, agg, R: KINDS[state.kind].rad * ksOf(state.kind), ext: extentOf(state.kind) };
+  };
   window.__tryAt = (x, z) => { // 調査用: ある地点で、各向きがどうなるか
     const H = state.wallH, y0 = H + extentOf(state.kind) + 3, c = addBody(drawColor(), state.kind, { x, y: y0, z }, ORI[0]); if (!c) return null;
     refreshQ(); const inR = (a, b) => regionOf(a, b) === regionOf(x, z);
@@ -1003,6 +1014,50 @@ async function main() {
     const out = { std: rep(ORI), ali: (() => { const al = aligned(x, z, inR); return rep(al.list, al.x, al.z); })(), reg: regionOf(x, z) }; removeClip(c); return out;
   };
   state.range = null; state.undo = [];
+  // ---- 入る大きさの目安: 壁だけを相手に、「どこかに1個でも入る最大の倍率」を二分探索する ----
+  async function wallFits(reg, rng, sc) {
+    const f = state.frame, H = state.wallH, isItem = new Set(all.map((c) => c.body.handle));
+    const pred = (col) => { const pb = col.parent(); return !pb || !isItem.has(pb.handle); };
+    const inF0 = reg >= 0 ? (x, z) => regionOf(x, z) === reg : inArea;
+    const inF = rng ? (x, z) => Math.hypot(x - rng.x, z - rng.z) <= rng.r && inF0(x, z) : inF0;
+    const R = KINDS[state.kind].rad * sc, ext = extentOf(state.kind) * sc / ksOf(state.kind), y0 = H + ext + 3;
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    f.loops.forEach((l, i) => { if (reg >= 0 ? i === reg : f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
+    if (rng) { x0 = Math.max(x0, rng.x - rng.r); x1 = Math.min(x1, rng.x + rng.r); z0 = Math.max(z0, rng.z - rng.r); z1 = Math.min(z1, rng.z + rng.r); }
+    const wasPlacing = placingNow; placingNow = true;
+    const c = addBody(drawColor(), state.kind, { x: 0, y: y0, z: 0 }, ORI[0], sc);
+    if (!c) { placingNow = wasPlacing; return false; }
+    const b = c.body; let n = 0, found = false;
+    const slide = () => { let best = Infinity; for (let i = 0; i < b.numColliders(); i++) { const col = b.collider(i); const h = world.castShape(col.translation(), col.rotation(), DOWN, col.shape, 0, 1000, true, undefined, undefined, undefined, b, pred); if (h && h.time_of_impact < best) best = h.time_of_impact; } return best === Infinity ? null : best; };
+    const hits = () => { for (let i = 0; i < b.numColliders(); i++) { const col = b.collider(i); let hit = false; world.intersectionsWithShape(col.translation(), col.rotation(), col.shape, () => { hit = true; return false; }, undefined, undefined, undefined, b, pred); if (hit) return true; } return false; };
+    const tryAt = (x, z, q) => {
+      b.setTranslation({ x, y: y0, z }, false); b.setRotation(q, false); b.setLinvel(ZERO, false); b.setAngvel(ZERO, false);
+      world.propagateModifiedBodyPositionsToColliders();
+      const d = slide(); if (d === null) return false;
+      b.setTranslation({ x, y: y0 - d + 0.003, z }, false); world.propagateModifiedBodyPositionsToColliders();
+      return topYOf(c) <= H && b.translation().y >= -0.05 && !hits() && (!rng || inCircle(c, rng));
+    };
+    try {
+      const sp = Math.max(R * 0.8, 0.12);
+      for (let x = x0; x <= x1 && !found; x += sp) for (let z = z0; z <= z1 && !found; z += sp) {
+        if (!inF(x, z)) continue;
+        let narrow = false; for (let k = 0; k < 12 && !narrow; k++) { const an = k * Math.PI / 6; if (!inF0(x + 0.9 * R * Math.cos(an), z + 0.9 * R * Math.sin(an))) narrow = true; }
+        if (narrow) { const al = aligned(x, z, inF0); for (const q of al.list) { b.setRotation(q, false); if (suppDir(c, [al.nx, 0, al.nz]) + suppDir(c, [-al.nx, 0, -al.nz]) > al.w + 0.02) continue; /* 床の幅より太い向きは、試すまでもなく入らない */ if (tryAt(al.x, al.z, q)) { found = true; break; } } }
+        else for (const q of ORI) if (tryAt(x, z, q)) { found = true; break; }
+        if (++n % 20 === 0) await new Promise((r) => setTimeout(r, 0));
+      }
+    } finally { removeClip(c); placingNow = wasPlacing; }
+    return found;
+  }
+  async function suggestScale(reg, rng) {
+    const s0 = ksOf(state.kind);
+    if (await wallFits(reg, rng, s0)) return { full: true };
+    const top = Math.ceil(s0 * 10 - 1e-6) - 1; // いまより小さい、0.1刻みの倍率の最大
+    if (top < 1 || !(await wallFits(reg, rng, 0.1))) return { none: true };
+    let lo = 1, hi = top + 1; // lo: 入る / hi: 入らない(0.1刻みの番号)
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (await wallFits(reg, rng, mid / 10)) lo = mid; else hi = mid; }
+    return { sc: lo / 10 };
+  }
   async function placeInstant(reg, rng) {
     if (filling) return;
     const f = state.frame;
@@ -1069,10 +1124,13 @@ async function main() {
             const c = addBody(drawColor(), state.kind, { x: px, y: y0, z: pz }, ORI[0]);
             if (!c) break;
             let bestTop = 1e9, bq = null;
-            for (const q of OL) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop && !overlapsAt(c) && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; } }
-            if (!bq) { // 細い床: 床ののびる向きにそろえ、幅の真ん中に寄せて、もう一度
-              dbg.fb = (dbg.fb || 0) + 1; const al = aligned(px, pz, inF0);
-              for (const q of al.list) { const top = putAt(c, al.x, al.z, q, y0); if (top !== null && top <= H && top < bestTop && !overlapsAt(c) && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; px = al.x; pz = al.z; dbg.fbok = (dbg.fbok || 0) + 1; } }
+            // 壁に近い(細い床の)点は、床ののびる向きにそろえて幅の真ん中へ寄せた向きだけを試す。広い所は、160通りを試す
+            let narrow = false; for (let k = 0; k < 12 && !narrow; k++) { const an = k * Math.PI / 6; if (!inF0(px + 0.9 * R * Math.cos(an), pz + 0.9 * R * Math.sin(an))) narrow = true; }
+            if (narrow) {
+              const al = aligned(px, pz, inF0);
+              for (const q of al.list) { const top = putAt(c, al.x, al.z, q, y0); if (top !== null && top <= H && top < bestTop && !overlapsAt(c) && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; px = al.x; pz = al.z; } }
+            } else {
+              for (const q of OL) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop && !overlapsAt(c) && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; } }
             }
             if (!bq) { removeClip(c); dead.add(keyOf(ox, oz)); }
             else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05 || (rng && !inCircle(c, rng)))) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(ox, oz)); }
@@ -1090,7 +1148,12 @@ async function main() {
     }
     const stopped = fillStop; fillStop = false;
     if (added.length) state.undo.push(added);
-    if (!placed && !stopped) { toast('この床には、このアイテムを置ける場所がありませんでした。'); return; }
+    if (!placed && !stopped) {
+      const sg = await suggestScale(reg, rng);
+      if (sg.sc) toast(`${sg.sc.toFixed(1)}倍にすると入ります`);
+      else toast('この床には、このアイテムを置ける場所がありませんでした。');
+      return;
+    }
     toast(`${stopped ? '途中で止めました' : '枠の高さまで積みました'}(${placed}個を追加・全部で${all.length}個・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
   }
   // ---- 範囲指定(円): 床と円が重なる所だけに積む。1回積んだら消える ----
