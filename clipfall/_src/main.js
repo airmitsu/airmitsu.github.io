@@ -535,7 +535,7 @@ async function main() {
     };
     const depth = loopsCm.map((l, i) => { const q = innerPt(l); return loopsCm.reduce((n, m, j) => n + (j !== i && pipPts(m, q[0], q[1]) ? 1 : 0), 0); });
 
-    const cut = loopsCm.map((_, i) => (state.cut[i] === undefined ? depth[i] % 2 === 0 : state.cut[i]));
+    const cut = loopsCm.map(() => true); // くりぬき/非くりぬきの区別はない(どの床も、そのまま積める)。古い保存データの状態も使わない
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
     const pbody = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0)); // 容器の底板(枠とは別に持ち上げられる)
     const mkGroup = (color) => {
@@ -1808,7 +1808,7 @@ async function main() {
     state.kind = KINDS[s.kind] ? s.kind : Object.keys(KINDS)[0]; $('kindSel').value = state.kind; $('kscale').value = ksOf(state.kind);
     if (s.dxf) {
       loadDXFText(s.dxf, s.name || '保存データ', !!s.fromCad);
-      state.scaleMM = s.scaleMM; state.tolDXF = s.tol; state.lockC = s.lockC; state.cut = (s.cut || []).slice();
+      state.scaleMM = s.scaleMM; state.tolDXF = s.tol; state.lockC = s.lockC; state.cut = [];
       $('wallh').value = s.wallH; state.wallH = parseFloat(s.wallH) || state.wallH; $('contain').checked = !!s.contain;
       $('tol').value = fmt(state.tolDXF);
       buildFrame(true);
