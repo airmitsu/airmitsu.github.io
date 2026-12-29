@@ -804,24 +804,34 @@ async function main() {
     }
     return supCache[kind];
   }
-  function topYOf(c) { // アイテムの、いちばん高い所の高さ(向きも込み)
-    const q = c.body.rotation(), p = c.body.translation();
-    const ux = 2 * (q.x * q.y + q.z * q.w), uy = 1 - 2 * (q.x * q.x + q.z * q.z), uz = 2 * (q.y * q.z - q.x * q.w);
+  function suppDir(c, d) { // アイテムを、世界の向きdへどこまで伸ばせるか(中心から。向き・倍率込み)
+    const q = c.body.rotation();
+    const cx = -q.x, cy = -q.y, cz = -q.z, tx0 = 2 * (cy * d[2] - cz * d[1]), ty0 = 2 * (cz * d[0] - cx * d[2]), tz0 = 2 * (cx * d[1] - cy * d[0]);
+    const ux = d[0] + q.w * tx0 + (cy * tz0 - cz * ty0), uy = d[1] + q.w * ty0 + (cz * tx0 - cx * tz0), uz = d[2] + q.w * tz0 + (cx * ty0 - cy * tx0);
     let mx = -1e9;
     for (const o of supportsOf(c.kind)) {
       let s, ax = ux, ay = uy, az = uz;
-      if (o.q) { // 当たり判定の部品が傾いている場合は、向きを部品の座標に直す
+      if (o.q) {
         const qw = o.q[3], px = -o.q[0], py = -o.q[1], pz = -o.q[2];
         const tx = 2 * (py * uz - pz * uy), ty = 2 * (pz * ux - px * uz), tz = 2 * (px * uy - py * ux);
         ax = ux + qw * tx + (py * tz - pz * ty); ay = uy + qw * ty + (pz * tx - px * tz); az = uz + qw * tz + (px * ty - py * tx);
       }
-      if (o.v) { s = -1e9; const v = o.v; for (let i = 0; i < v.length; i += 3) { const d = v[i] * ax + v[i + 1] * ay + v[i + 2] * az; if (d > s) s = d; } }
+      if (o.v) { s = -1e9; const v = o.v; for (let i = 0; i < v.length; i += 3) { const dd = v[i] * ax + v[i + 1] * ay + v[i + 2] * az; if (dd > s) s = dd; } }
       else if (o.he) s = o.he[0] * Math.abs(ax) + o.he[1] * Math.abs(ay) + o.he[2] * Math.abs(az);
       else s = o.hh * Math.abs(ay) + o.r;
       s += o.t[0] * ux + o.t[1] * uy + o.t[2] * uz;
       if (s > mx) mx = s;
     }
-    return p.y + mx * (c.sc || 1);
+    return mx * (c.sc || 1);
+  }
+  function topYOf(c) { return c.body.translation().y + suppDir(c, [0, 1, 0]); } // アイテムの、いちばん高い所の高さ(向きも込み)
+  function inCircle(c, rg) { // アイテム全体が円の中に入っているか
+    const p = c.body.translation();
+    for (let k = 0; k < 24; k++) {
+      const a = k * Math.PI / 12, dx = Math.cos(a), dz = Math.sin(a);
+      if ((p.x - rg.x) * dx + (p.z - rg.z) * dz + suppDir(c, [dx, 0, dz]) > rg.r + 1e-6) return false;
+    }
+    return true;
   }
   function regionTriPos(r, y) {
     const f = state.frame, l = f.loops[r];
@@ -1000,11 +1010,11 @@ async function main() {
         let bestTop = 1e9, bq = null, by2 = 0;
         for (let k = 0; k < 12; k++) {
           const q = ORI[(Math.random() * ORI.length) | 0], top = putAt(c, bx, bz, q, y0);
-          if (top !== null && top < bestTop) { bestTop = top; bq = q; by2 = c.body.translation().y; }
+          if (top !== null && top < bestTop && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; by2 = c.body.translation().y; }
         }
         if (!bq || bestTop > H) { if (!bq) dbg.nosweep++; else { dbg.over++; if (dbg.ex.length < 6) dbg.ex.push(['top', bestTop]); } removeClip(c); fails++; continue; }
         putAt(c, bx, bz, bq, y0);
-        if (overlaps(c.body) || c.body.translation().y < -0.05) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); fails++; continue; }
+        if (overlaps(c.body) || c.body.translation().y < -0.05 || (rng && !inCircle(c, rng))) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); fails++; continue; }
         c.reg0 = regionOf(bx, bz);
         holdAll(); refreshQ();
         placed++; fails = 0; added.push(c);
@@ -1029,9 +1039,9 @@ async function main() {
             const c = addBody(drawColor(), state.kind, { x: px, y: y0, z: pz }, ORI[0]);
             if (!c) break;
             let bestTop = 1e9, bq = null;
-            for (const q of OL) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop) { bestTop = top; bq = q; } }
+            for (const q of OL) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; } }
             if (!bq) { removeClip(c); dead.add(keyOf(px, pz)); }
-            else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05)) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(px, pz)); }
+            else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05 || (rng && !inCircle(c, rng)))) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(px, pz)); }
             else { c.reg0 = regionOf(px, pz); holdAll(); refreshQ(); placed++; got++; added.push(c); }
             if (i % 8 === 7) { toast(`ねじ込んでいます… ${placed}個(間隔${lv}・${pass + 1}周目・${i + 1}/${pts.length})`); await new Promise((r) => setTimeout(r, 0)); }
           }
