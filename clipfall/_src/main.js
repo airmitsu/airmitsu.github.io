@@ -915,6 +915,18 @@ async function main() {
     }
     return best === Infinity ? null : best;
   }
+  // ねじ込み用の向き一覧: 水平16方位 × 立ち方5通り × ひねり2通り(全部で160通り)
+  const ORI = (() => {
+    const out = [], qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion(), q = new THREE.Quaternion();
+    for (let yw = 0; yw < 16; yw++) for (const pt of [0, 45, 90, 135, 180]) for (const rl of [0, 90]) {
+      qa.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yw * Math.PI / 8);
+      qb.setFromAxisAngle(new THREE.Vector3(1, 0, 0), pt * Math.PI / 180);
+      qc.setFromAxisAngle(new THREE.Vector3(0, 0, 1), rl * Math.PI / 180);
+      q.copy(qa).multiply(qb).multiply(qc);
+      out.push({ x: q.x, y: q.y, z: q.z, w: q.w });
+    }
+    return out;
+  })();
   function refreshQ() { const g = world.gravity; world.gravity = { x: 0, y: 0, z: 0 }; world.step(); world.gravity = g; } // 当たり判定の検索用の表を更新する(物理はほとんど進まない)
   function putAt(c, x, z, q, y0) {
     const b = c.body;
@@ -948,7 +960,7 @@ async function main() {
     filling = true; fillStop = false; physHold = true; $('fillRow').style.display = '';
     refreshQ();
     const t0 = performance.now(); let placed = 0, fails = 0, tries = 0; const dbg = window.__plc = { high: 0, nobody: 0, nosweep: 0, over: 0, okpt: 0, ex: [] };
-    const MAXFAIL = 400;
+    const MAXFAIL = 60;
     try {
       while (fails < MAXFAIL && !fillStop && all.length < MAX_CLIPS && performance.now() - t0 < 60000) {
         tries++;
@@ -963,8 +975,8 @@ async function main() {
         const c = addBody(drawColor(), state.kind, { x: bx, y: y0, z: bz }, randQuat());
         if (!c) { dbg.nobody++; fails++; continue; }
         let bestTop = 1e9, bq = null, by2 = 0;
-        for (let k = 0; k < 8; k++) {
-          const q = randQuat(), top = putAt(c, bx, bz, q, y0);
+        for (let k = 0; k < 12; k++) {
+          const q = ORI[(Math.random() * ORI.length) | 0], top = putAt(c, bx, bz, q, y0);
           if (top !== null && top < bestTop) { bestTop = top; bq = q; by2 = c.body.translation().y; }
         }
         if (!bq || bestTop > H) { if (!bq) dbg.nosweep++; else { dbg.over++; if (dbg.ex.length < 6) dbg.ex.push(['top', bestTop]); } removeClip(c); fails++; continue; }
@@ -973,6 +985,29 @@ async function main() {
         c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); refreshQ();
         placed++; fails = 0; added.push(c);
         if (placed % 20 === 0) { toast(`積んでいます… ${placed}個`); await new Promise((r) => setTimeout(r, 0)); }
+      }
+      // ねじ込み: 空いている所を1つずつ回り、160通りの向きを全部ためして、入るものを置く
+      const sp = Math.max(R * 0.6, 0.3), dead = new Set(), keyOf = (x, z) => Math.round((x - x0) / sp) * 100003 + Math.round((z - z0) / sp);
+      for (let pass = 0; pass < 6 && !fillStop && performance.now() - t0 < 90000; pass++) {
+        const pts = [];
+        for (let x = x0; x <= x1; x += sp) for (let z = z0; z <= z1; z += sp) {
+          if (dead.has(keyOf(x, z)) || !okPt(x, z)) continue;
+          const y = surf(x, z); if (y < lowLimit) pts.push([x, z, y]);
+        }
+        pts.sort((a, b) => a[2] - b[2]);
+        let got = 0;
+        for (let i = 0; i < pts.length && !fillStop && performance.now() - t0 < 90000; i++) {
+          const [px, pz] = pts[i];
+          if (surf(px, pz) >= lowLimit) continue;
+          const c = addBody(drawColor(), state.kind, { x: px, y: y0, z: pz }, ORI[0]);
+          if (!c) break;
+          let bestTop = 1e9, bq = null;
+          for (const q of ORI) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop) { bestTop = top; bq = q; } }
+          if (!bq) { removeClip(c); dead.add(keyOf(px, pz)); }
+          else { putAt(c, px, pz, bq, y0); c.reg0 = regionOf(px, pz); c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); refreshQ(); placed++; got++; added.push(c); }
+          if (i % 8 === 7) { toast(`ねじ込んでいます… ${placed}個(${pass + 1}周目・${i + 1}/${pts.length})`); await new Promise((r) => setTimeout(r, 0)); }
+        }
+        if (!got) break;
       }
     } finally {
       for (const c of all) { c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); }
