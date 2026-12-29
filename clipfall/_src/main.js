@@ -1023,9 +1023,9 @@ async function main() {
       }
       // ねじ込み: 空いている所を1つずつ回り、160通りの向きを全部ためして、入るものを置く
       // 粗い間隔 → 細かい間隔の順に、空いている所を回る(置き場所が1点ずれるだけで入る隙間も、拾うため)
-      for (const [lv, OL] of [[0.6, ORI], [0.35, ORI], [0.2, ORI2], [0.12, ORI2]]) {
+      for (const [lv, OL] of [[0.25, ORI]]) { // 失敗した場所は、あとから積んでも入るようにはならないので、1周でよい
         const sp = Math.max(R * lv, 0.12), dead = new Set(), keyOf = (x, z) => Math.round((x - x0) / sp) * 100003 + Math.round((z - z0) / sp);
-        for (let pass = 0; pass < 8 && !fillStop; pass++) {
+        for (let pass = 0; pass < 1 && !fillStop; pass++) {
           const pts = [];
           for (let x = x0; x <= x1; x += sp) for (let z = z0; z <= z1; z += sp) {
             if (dead.has(keyOf(x, z)) || !okPt(x, z)) continue;
