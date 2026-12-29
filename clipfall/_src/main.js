@@ -926,17 +926,21 @@ async function main() {
     world.propagateModifiedBodyPositionsToColliders();
     return topYOf(c);
   }
-  async function placeInstant(reg) {
+  state.range = null; state.undo = [];
+  async function placeInstant(reg, rng) {
     if (filling) return;
     unfixAll();
     const f = state.frame;
     if (!f || f.gone || f.carried) { toast('いまは積めません。'); return; }
     if (typeof reg !== 'number' || reg < 0) reg = -1;
     if (reg < 0 && !f.cut.some((c) => c)) { toast('積める床がありません。'); return; }
-    const inF = reg >= 0 ? (x, z) => regionOf(x, z) === reg : inArea;
+    const inF0 = reg >= 0 ? (x, z) => regionOf(x, z) === reg : inArea;
+    const inF = rng ? (x, z) => Math.hypot(x - rng.x, z - rng.z) <= rng.r && inF0(x, z) : inF0;
     const R = KINDS[state.kind].rad * ksOf(state.kind), H = state.wallH, ext = extentOf(state.kind);
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     f.loops.forEach((l, i) => { if (reg >= 0 ? i === reg : f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
+    if (rng) { x0 = Math.max(x0, rng.x - rng.r); x1 = Math.min(x1, rng.x + rng.r); z0 = Math.max(z0, rng.z - rng.r); z1 = Math.min(z1, rng.z + rng.r); }
+    const added = [];
     const m = R * 0.3;
     const okPt = (x, z) => inF(x, z) && inF(x + m, z) && inF(x - m, z) && inF(x, z + m) && inF(x, z - m);
     const surf = (x, z) => { const h = world.castRay(new RAPIER.Ray({ x, y: H + 30, z }, DOWN), 80, true); return h ? H + 30 - h.timeOfImpact : 0; };
@@ -967,7 +971,7 @@ async function main() {
         putAt(c, bx, bz, bq, y0);
         c.reg0 = regionOf(bx, bz);
         c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); refreshQ();
-        placed++; fails = 0;
+        placed++; fails = 0; added.push(c);
         if (placed % 20 === 0) { toast(`積んでいます… ${placed}個`); await new Promise((r) => setTimeout(r, 0)); }
       }
     } finally {
@@ -978,9 +982,34 @@ async function main() {
       physHold = false; filling = false; $('fillRow').style.display = 'none';
     }
     const stopped = fillStop; fillStop = false;
+    if (added.length) state.undo.push(added);
     if (!placed && !stopped) { toast('この床には、このアイテムを置ける場所がありませんでした。'); return; }
     toast(`${stopped ? '途中で止めました' : '枠の高さまで積みました'}(${placed}個を追加・全部で${all.length}個・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
   }
+  // ---- 範囲指定(円): 床と円が重なる所だけに積む。1回積んだら消える ----
+  const rangeMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x1f9d55, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }));
+  rangeMesh.renderOrder = 10; rangeMesh.visible = false; scene.add(rangeMesh);
+  let rangeKey = '';
+  const rangeR = () => Math.max(0.3, parseFloat($('rangeR').value) || 3);
+  function showRange(x, z, r) {
+    const key = r.toFixed(2);
+    if (key !== rangeKey) { rangeKey = key; rangeMesh.geometry.dispose(); const g = new THREE.CircleGeometry(r, 64); g.rotateX(-Math.PI / 2); rangeMesh.geometry = g; }
+    rangeMesh.position.set(x, 0.12, z); rangeMesh.visible = true;
+  }
+  function setRange(rg) { state.range = rg; if (!rg) rangeMesh.visible = false; else showRange(rg.x, rg.z, rg.r); }
+  $('rangeR').addEventListener('input', () => { if (state.range) setRange({ x: state.range.x, z: state.range.z, r: rangeR() }); });
+  function undoOnce() {
+    const f = state.frame;
+    if (!f || f.carried || filling) return;
+    const list = state.undo.pop();
+    if (!list) { toast('戻せる「積む」がありません。'); return; }
+    unfixAll();
+    let n = 0;
+    for (const c of list) if (all.includes(c)) { removeClip(c); n++; }
+    state.dirtyAll = true; touchAct();
+    toast(`1回戻しました(${n}個を取り除きました)。`);
+  }
+  $('undoBtn').addEventListener('click', undoOnce);
   // 物理を働かせる(指定したタイミングで、アイテムを落ち着かせる)
   function runPhysics() {
     const f = state.frame;
@@ -1010,7 +1039,8 @@ async function main() {
     const f = state.frame;
     if (!f || f.gone || f.carried || filling) return;
     if (!f.cut[r]) { state.cut[r] = true; buildFrame(true); } // 床として使えるようにする(底板は外れる)
-    await placeInstant(r);
+    const rng = state.range; setRange(null); // 範囲指定は、1回積んだら消える
+    await placeInstant(r, rng);
   }
   function floorClear(r) {
     const f = state.frame;
@@ -1187,8 +1217,9 @@ async function main() {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('pointerdown', (e) => {
     state.ptr.x = e.clientX; state.ptr.y = e.clientY; state.ptr.inside = true;
-    if (state.precise && e.button === 0 && ['throw', 'remove', 'lid', 'fill', 'putlid', 'dellid'].includes(state.mode)) { toast('印刷チェックの間は操作できません。'); return; }
+    if (state.precise && e.button === 0 && ['throw', 'range', 'remove', 'lid', 'fill', 'putlid', 'dellid'].includes(state.mode)) { toast('印刷チェックの間は操作できません。'); return; }
     if (['lid', 'fill', 'putlid', 'dellid'].includes(state.mode) && e.button === 0) { holeDown(e); return; }
+    if (state.mode === 'range' && e.button === 0) { const g = groundAt(e.clientX, e.clientY, 0.12); if (g) setRange({ x: g[0], z: g[1], r: rangeR() }); return; }
     if ((state.mode === 'throw' || state.mode === 'remove') && e.button === 0) {
       const r = floorAt(e.clientX, e.clientY);
       if (r < 0) return;
@@ -1423,7 +1454,7 @@ async function main() {
     const aspect = canvas.clientWidth / canvas.clientHeight;
     const f = state.frame;
     const keep = { hv: hover.visible, ring: ring.visible, fr: f && f.group.visible, ho: f && f.holeGroup.visible, fi: f && f.fills.visible, sh: floor.visible, pl: f && f.plateGroup.visible };
-    ring.visible = false; hover.visible = false;
+    ring.visible = false; hover.visible = false; const rmv = rangeMesh.visible; rangeMesh.visible = false;
     if (f) {
       if (!$('outFrame').checked) { f.group.visible = false; f.holeGroup.visible = false; }
       f.fills.visible = $('outGround').checked;
@@ -1475,7 +1506,7 @@ async function main() {
     }, 'image/png');
     // 元に戻す
     areaMat.map = checkTex; areaMat.color.set(0xffffff); areaMat.needsUpdate = true;
-    ring.visible = keep.ring; hover.visible = keep.hv;
+    ring.visible = keep.ring; hover.visible = keep.hv; rangeMesh.visible = rmv;
     if (f) { f.group.visible = keep.fr; f.holeGroup.visible = keep.ho; f.fills.visible = keep.fi; }
     floor.visible = keep.sh;
     if (f) f.plateGroup.visible = keep.pl;
@@ -1645,6 +1676,8 @@ async function main() {
 
     // 床の光り
     ring.visible = false;
+    if (state.mode === 'range' && state.ptr.inside && !state.orbit && !state.precise) { const g = groundAt(state.ptr.x, state.ptr.y, 0.12); if (g) showRange(g[0], g[1], rangeR()); }
+    else if (state.range) showRange(state.range.x, state.range.z, state.range.r); else rangeMesh.visible = false;
     if ((state.mode === 'throw' || state.mode === 'remove') && state.ptr.inside && !state.orbit && !state.precise) setHover(floorAt(state.ptr.x, state.ptr.y), state.mode === 'remove');
     else setHover(-1);
 
@@ -1819,7 +1852,7 @@ async function main() {
     spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
     lift: () => { state.frame.lifting = true; }, state, all, camera,
     stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
-    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf, RAPIER, placeInstant, runPhysics,
+    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf, RAPIER, placeInstant, runPhysics, setRange, undoOnce,
     gapPct: (reg) => { const H = state.wallH; let n = 0, g = 0; for (let x = -14; x <= 14; x += 0.4) for (let z = -14; z <= 14; z += 0.4) { if (regionOf(x, z) !== reg) continue; n++; const hit = world.castRay(new RAPIER.Ray({ x, y: H + 20, z }, { x: 0, y: -1, z: 0 }), 60, true); const y = hit ? H + 20 - hit.timeOfImpact : 0; if (y < 0.3) g++; } return [n, g]; },
   };
 
