@@ -928,17 +928,19 @@ async function main() {
     return best === Infinity ? null : best;
   }
   // ねじ込み用の向き一覧: 水平16方位 × 立ち方5通り × ひねり2通り(全部で160通り)
-  const ORI = (() => {
+  const mkOri = (nYaw, pitches, rolls) => {
     const out = [], qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion(), q = new THREE.Quaternion();
-    for (let yw = 0; yw < 16; yw++) for (const pt of [0, 45, 90, 135, 180]) for (const rl of [0, 90]) {
-      qa.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yw * Math.PI / 8);
+    for (let yw = 0; yw < nYaw; yw++) for (const pt of pitches) for (const rl of rolls) {
+      qa.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yw * 2 * Math.PI / nYaw);
       qb.setFromAxisAngle(new THREE.Vector3(1, 0, 0), pt * Math.PI / 180);
       qc.setFromAxisAngle(new THREE.Vector3(0, 0, 1), rl * Math.PI / 180);
       q.copy(qa).multiply(qb).multiply(qc);
       out.push({ x: q.x, y: q.y, z: q.z, w: q.w });
     }
     return out;
-  })();
+  };
+  const ORI = mkOri(16, [0, 45, 90, 135, 180], [0, 90]); // 粗い一覧(160通り)
+  const ORI2 = mkOri(24, [0, 30, 60, 90, 120, 150, 180], [0, 45, 90, 135]); // 細かい一覧(672通り)
   function refreshQ() { const g = world.gravity; world.gravity = { x: 0, y: 0, z: 0 }; world.step(); world.gravity = g; } // 当たり判定の検索用の表を更新する(物理はほとんど進まない)
   function overlaps(b) { // 置いた形が、ほかのもの(床・壁・アイテム)にめり込んでいないか
     const n = b.numColliders();
@@ -1011,9 +1013,9 @@ async function main() {
       }
       // ねじ込み: 空いている所を1つずつ回り、160通りの向きを全部ためして、入るものを置く
       // 粗い間隔 → 細かい間隔の順に、空いている所を回る(置き場所が1点ずれるだけで入る隙間も、拾うため)
-      for (const lv of [0.6, 0.35, 0.2]) {
+      for (const [lv, OL] of [[0.6, ORI], [0.35, ORI], [0.2, ORI2], [0.12, ORI2]]) {
         const sp = Math.max(R * lv, 0.12), dead = new Set(), keyOf = (x, z) => Math.round((x - x0) / sp) * 100003 + Math.round((z - z0) / sp);
-        for (let pass = 0; pass < 4 && !fillStop && performance.now() - t0 < 90000; pass++) {
+        for (let pass = 0; pass < 8 && !fillStop; pass++) {
           const pts = [];
           for (let x = x0; x <= x1; x += sp) for (let z = z0; z <= z1; z += sp) {
             if (dead.has(keyOf(x, z)) || !okPt(x, z)) continue;
@@ -1021,13 +1023,13 @@ async function main() {
           }
           pts.sort((a, b) => a[2] - b[2]);
           let got = 0;
-          for (let i = 0; i < pts.length && !fillStop && performance.now() - t0 < 90000; i++) {
+          for (let i = 0; i < pts.length && !fillStop; i++) {
             const [px, pz] = pts[i];
             if (surf(px, pz) >= lowLimit) continue;
             const c = addBody(drawColor(), state.kind, { x: px, y: y0, z: pz }, ORI[0]);
             if (!c) break;
             let bestTop = 1e9, bq = null;
-            for (const q of ORI) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop) { bestTop = top; bq = q; } }
+            for (const q of OL) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop) { bestTop = top; bq = q; } }
             if (!bq) { removeClip(c); dead.add(keyOf(px, pz)); }
             else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05)) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(px, pz)); }
             else { c.reg0 = regionOf(px, pz); holdAll(); refreshQ(); placed++; got++; added.push(c); }
