@@ -949,8 +949,32 @@ async function main() {
     }
     return out;
   };
+  const mkOriYaws = (yaws, pitches, rolls) => {
+    const out = [], qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion(), q = new THREE.Quaternion();
+    for (const y of yaws) for (const pt of pitches) for (const rl of rolls) {
+      qa.setFromAxisAngle(new THREE.Vector3(0, 1, 0), y);
+      qb.setFromAxisAngle(new THREE.Vector3(1, 0, 0), pt * Math.PI / 180);
+      qc.setFromAxisAngle(new THREE.Vector3(0, 0, 1), rl * Math.PI / 180);
+      q.copy(qa).multiply(qb).multiply(qc);
+      out.push({ x: q.x, y: q.y, z: q.z, w: q.w });
+    }
+    return out;
+  };
   const ORI = mkOri(16, [0, 45, 90, 135, 180], [0, 90]); // 粗い一覧(160通り)
   const ORI2 = mkOri(24, [0, 30, 60, 90, 120, 150, 180], [0, 45, 90, 135]); // 細かい一覧(672通り)
+  // 細い床(外周や文字の線)では、その床がのびる向きにアイテムをそろえないと入らない。床の向きを調べて、それにそろえた向きの一覧を作る
+  const aligned = (px, pz, inR) => {
+    const run = (a, x, z) => { let n = 0; for (const sg of [1, -1]) for (let d = 0.15; d <= 8; d += 0.15) { if (!inR(x + sg * d * Math.cos(a), z + sg * d * Math.sin(a))) break; n++; } return n; };
+    let best = 0, bs = -1;
+    for (let k = 0; k < 24; k++) { const a = k * Math.PI / 24, sc = run(a, px, pz); if (sc > bs) { bs = sc; best = a; } }
+    for (const dd of [-0.06, -0.03, 0.03, 0.06]) { const a = best + dd, sc = run(a, px, pz); if (sc > bs) { bs = sc; best = a; } }
+    // 床の幅の、ちょうど真ん中へ寄せる(細い床では、数mmのずれで入らなくなる)
+    const pa = best + Math.PI / 2, side = (sg) => { let d = 0; while (d < 4 && inR(px + sg * (d + 0.05) * Math.cos(pa), pz + sg * (d + 0.05) * Math.sin(pa))) d += 0.05; return d; };
+    const sh = (side(1) - side(-1)) / 2, x = px + sh * Math.cos(pa), z = pz + sh * Math.sin(pa);
+    const yaws = []; for (const off of [0, -0.04, 0.04]) for (let k = 0; k < 4; k++) yaws.push(-best + off + k * Math.PI / 2);
+    return { x: inR(x, z) ? x : px, z: inR(x, z) ? z : pz, list: mkOriYaws(yaws, [0, 45, 90, 135, 180], [0, 90]) };
+  };
+  const overlapsAt = (c) => overlaps(c.body) || c.body.translation().y < -0.05;
   function refreshQ() { const g = world.gravity; world.gravity = { x: 0, y: 0, z: 0 }; world.step(); world.gravity = g; } // 当たり判定の検索用の表を更新する(物理はほとんど進まない)
   function overlaps(b) { // 置いた形が、ほかのもの(床・壁・アイテム)にめり込んでいないか
     const n = b.numColliders();
@@ -972,6 +996,12 @@ async function main() {
     world.propagateModifiedBodyPositionsToColliders();
     return topYOf(c);
   }
+  window.__tryAt = (x, z) => { // 調査用: ある地点で、各向きがどうなるか
+    const H = state.wallH, y0 = H + extentOf(state.kind) + 3, c = addBody(drawColor(), state.kind, { x, y: y0, z }, ORI[0]); if (!c) return null;
+    refreshQ(); const inR = (a, b) => regionOf(a, b) === regionOf(x, z);
+    const rep = (list, xx = x, zz = z) => { let n = 0, okTop = 0, free = 0, best = 1e9; for (const q of list) { const t = putAt(c, xx, zz, q, y0); n++; if (t === null) continue; const ov = overlapsAt(c); if (!ov) free++; if (t <= H) okTop++; if (!ov && t < best) best = t; } return { n, free, okTop, best }; };
+    const out = { std: rep(ORI), ali: (() => { const al = aligned(x, z, inR); return rep(al.list, al.x, al.z); })(), reg: regionOf(x, z) }; removeClip(c); return out;
+  };
   state.range = null; state.undo = [];
   async function placeInstant(reg, rng) {
     if (filling) return;
@@ -987,7 +1017,7 @@ async function main() {
     if (rng) { x0 = Math.max(x0, rng.x - rng.r); x1 = Math.min(x1, rng.x + rng.r); z0 = Math.max(z0, rng.z - rng.r); z1 = Math.min(z1, rng.z + rng.r); }
     const added = [];
     const m = R * 0.3;
-    const okPt = (x, z) => inF(x, z) && inF(x + m, z) && inF(x - m, z) && inF(x, z + m) && inF(x, z - m);
+    const okPt = (x, z) => inF(x, z); // 置けるかどうかは、壁・アイテムとの当たり判定(overlaps)と円の中か(inCircle)で決める
     const surf = (x, z) => { const h = world.castRay(new RAPIER.Ray({ x, y: H + 30, z }, DOWN), 80, true); return h ? H + 30 - h.timeOfImpact : 0; };
     const y0 = H + ext + 3, lowLimit = H - Math.max(R * 0.35, 0.3);
     filling = true; fillStop = false; physHold = true; placingNow = true; $('fillRow').style.display = '';
@@ -1034,14 +1064,18 @@ async function main() {
           pts.sort((a, b) => a[2] - b[2]);
           let got = 0;
           for (let i = 0; i < pts.length && !fillStop; i++) {
-            const [px, pz] = pts[i];
+            let [px, pz] = pts[i]; const ox = px, oz = pz;
             if (surf(px, pz) >= lowLimit) continue;
             const c = addBody(drawColor(), state.kind, { x: px, y: y0, z: pz }, ORI[0]);
             if (!c) break;
             let bestTop = 1e9, bq = null;
-            for (const q of OL) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; } }
-            if (!bq) { removeClip(c); dead.add(keyOf(px, pz)); }
-            else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05 || (rng && !inCircle(c, rng)))) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(px, pz)); }
+            for (const q of OL) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop && !overlapsAt(c) && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; } }
+            if (!bq) { // 細い床: 床ののびる向きにそろえ、幅の真ん中に寄せて、もう一度
+              dbg.fb = (dbg.fb || 0) + 1; const al = aligned(px, pz, inF0);
+              for (const q of al.list) { const top = putAt(c, al.x, al.z, q, y0); if (top !== null && top <= H && top < bestTop && !overlapsAt(c) && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; px = al.x; pz = al.z; dbg.fbok = (dbg.fbok || 0) + 1; } }
+            }
+            if (!bq) { removeClip(c); dead.add(keyOf(ox, oz)); }
+            else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05 || (rng && !inCircle(c, rng)))) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(ox, oz)); }
             else { c.reg0 = regionOf(px, pz); holdAll(); refreshQ(); placed++; got++; added.push(c); }
             if (i % 8 === 7) { toast(`ねじ込んでいます… ${placed}個(間隔${lv}・${pass + 1}周目・${i + 1}/${pts.length})`); await new Promise((r) => setTimeout(r, 0)); }
           }
