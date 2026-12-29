@@ -1050,8 +1050,18 @@ async function main() {
     const f = state.frame;
     if (!f || f.gone || f.carried || filling) return;
     unfixAll();
-    for (const c of all) c.body.wakeUp();
-    state.frozen = false; touchAct();
+    const pr = state.physRange;
+    const outside = pr ? all.filter((c) => { const t = c.body.translation(); return Math.hypot(t.x - pr.x, t.z - pr.z) > pr.r; }) : [];
+    for (const c of outside) c.body.setBodyType(RAPIER.RigidBodyType.Fixed, true); // 範囲の外は、物理の間だけ動かないようにする
+    for (const c of all) if (!outside.includes(c)) c.body.wakeUp();
+    const sec = Math.min(10, Math.max(1, parseFloat($('idleSec').value) || 3));
+    settleNow(sec * 1000);
+    for (const c of outside) c.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    for (const c of all) { c.body.setLinvel(ZERO, false); c.body.setAngvel(ZERO, false); }
+    sleepAll();
+    for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
+    state.dirtyAll = true; touchAct();
+    toast(pr ? `物理を働かせました(範囲の中だけ・${all.length - outside.length}個)。` : `物理を働かせました(${all.length}個)。`);
   }
   // 床にカーソルを当てると光り、クリックで、その床に積む/床のアイテムを全部取り除く
   const hover = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x2f7cf6, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
@@ -1075,6 +1085,7 @@ async function main() {
     if (!f || f.gone || f.carried || filling) return;
     if (!f.cut[r]) { state.cut[r] = true; buildFrame(true); } // 床として使えるようにする(底板は外れる)
     const rng = state.range; setRange(null); // 範囲指定は、1回積んだら消える
+    state.physRange = rng || null; // 「物理を働かせる」は、この範囲の中だけに効かせる
     await placeInstant(r, rng);
   }
   function floorClear(r) {
@@ -1254,7 +1265,7 @@ async function main() {
     state.ptr.x = e.clientX; state.ptr.y = e.clientY; state.ptr.inside = true;
     if (state.precise && e.button === 0 && ['throw', 'range', 'remove', 'lid', 'fill', 'putlid', 'dellid'].includes(state.mode)) { toast('印刷チェックの間は操作できません。'); return; }
     if (['lid', 'fill', 'putlid', 'dellid'].includes(state.mode) && e.button === 0) { holeDown(e); return; }
-    if (state.mode === 'range' && e.button === 0) { const g = groundAt(e.clientX, e.clientY, 0.12); if (g) setRange({ x: g[0], z: g[1], r: rangeR() }); return; }
+    if (state.mode === 'range' && e.button === 0) { const g = groundAt(e.clientX, e.clientY, 0.12); if (g) { setRange({ x: g[0], z: g[1], r: rangeR() }); setMode('throw'); } return; }
     if ((state.mode === 'throw' || state.mode === 'remove') && e.button === 0) {
       const r = floorAt(e.clientX, e.clientY);
       if (r < 0) return;
