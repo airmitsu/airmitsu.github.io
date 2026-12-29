@@ -870,12 +870,24 @@ async function main() {
       for (let k = 0; k < 6; k++) { settleNow(700); purgeStray(); toast(`埋めています… ${round + 1}回目・落ち着かせ中(${all.length}個)`); await new Promise((r) => setTimeout(r, 0)); }
     }
     shave();
-    // すきま: 枠の高さに届いていないマスに、1個ずつ足す(高さを超えたものは、また取り除く)
-    for (let g = 0; g < 4 && performance.now() - t0 < 100000; g++) {
-      const topMap = new Map();
-      for (const c of all) { if (!inRegion(c)) continue; const t = c.body.translation(); const k = cellIdx(t.x, t.z); const v = topMap.get(k); const ty = topYOf(c); if (v === undefined || ty > v) topMap.set(k, ty); }
+    // すきま: 上から真下に光線を当てて、床が見えている所・低い所を探し、そこに1個ずつ足す(高さを超えたものは、また取り除く)
+    const gapPts = () => {
+      const out = [], sp = Math.max(R * 0.45, 0.35), lim = H - R * 0.9;
+      for (let x = x0; x <= x1; x += sp) for (let z = z0; z <= z1; z += sp) {
+        if (!inF(x, z) || !inF(x + R * 0.4, z) || !inF(x - R * 0.4, z) || !inF(x, z + R * 0.4) || !inF(x, z - R * 0.4)) continue;
+        const hit = world.castRay(new RAPIER.Ray({ x, y: H + 20, z }, { x: 0, y: -1, z: 0 }), 60, true);
+        const y = hit ? H + 20 - hit.timeOfImpact : 0;
+        if (y < lim) out.push([x, z, y]);
+      }
+      return out;
+    };
+    for (let g = 0; g < 14 && performance.now() - t0 < 100000; g++) {
+      const pts = gapPts().sort((p, q) => p[2] - q[2]);
+      const taken = [];
+      for (const q of pts) { if (taken.every((u) => Math.hypot(u[0] - q[0], u[1] - q[1]) >= R * 1.3)) taken.push(q); }
+      if (!taken.length) break;
       let add = 0;
-      cells.forEach(([cx, cz], i) => { const tp = topMap.get(cellKeys[i]); const t = tp === undefined ? 0 : tp; if (t < H - R * 0.9 && addBody(drawColor(), state.kind, { x: cx + (Math.random() - 0.5) * 0.3, y: t + R + 0.3, z: cz + (Math.random() - 0.5) * 0.3 }, randQuat())) add++; });
+      for (const [cx, cz, t] of taken) if (addBody(drawColor(), state.kind, { x: cx, y: t + R + 0.3, z: cz }, randQuat())) add++;
       if (!add) break;
       toast(`すきまを詰めています… ${g + 1}回目(${add}個)`);
       await new Promise((r) => setTimeout(r, 0));
@@ -1719,7 +1731,8 @@ async function main() {
     spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
     lift: () => { state.frame.lifting = true; }, state, all, camera,
     stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
-    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf,
+    saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf, RAPIER,
+    gapPct: (reg) => { const H = state.wallH; let n = 0, g = 0; for (let x = -14; x <= 14; x += 0.4) for (let z = -14; z <= 14; z += 0.4) { if (regionOf(x, z) !== reg) continue; n++; const hit = world.castRay(new RAPIER.Ray({ x, y: H + 20, z }, { x: 0, y: -1, z: 0 }), 60, true); const y = hit ? H + 20 - hit.timeOfImpact : 0; if (y < 0.3) g++; } return [n, g]; },
   };
 
   loadDXFText(sampleDXF(), 'サンプル(丸角の枠+円の島)');
