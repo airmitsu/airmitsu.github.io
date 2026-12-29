@@ -138,6 +138,20 @@ async function main() {
     toast.t = setTimeout(() => { el.style.opacity = 0; }, 3200);
   }
 
+  function toastStay(t) { // クリックするまで消えない表示
+    const el = $('toast');
+    el.textContent = t; el.style.opacity = 1; clearTimeout(toast.t);
+    const hide = (e) => { // 消すためのクリックは、ほかの操作(積むなど)には使わない
+      el.style.opacity = 0;
+      const eat = (ev) => { ev.stopImmediatePropagation(); ev.preventDefault(); };
+      const types = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click'];
+      types.forEach((tp) => window.addEventListener(tp, eat, true));
+      e.stopImmediatePropagation(); e.preventDefault();
+      setTimeout(() => types.forEach((tp) => window.removeEventListener(tp, eat, true)), 400);
+    };
+    setTimeout(() => document.addEventListener('pointerdown', hide, { once: true, capture: true }), 400);
+  }
+
   // ---------- 状態 ----------
   const state = {
     mode: 'throw',
@@ -1015,7 +1029,8 @@ async function main() {
   };
   state.range = null; state.undo = [];
   // ---- 入る大きさの目安: 壁だけを相手に、「どこかに1個でも入る最大の倍率」を二分探索する ----
-  async function wallFits(reg, rng, sc) {
+  const FITCANCEL = { cancel: true }; let fitJob = 0, fitBusy = false;
+  async function wallFits(reg, rng, sc, job) {
     const f = state.frame, H = state.wallH, isItem = new Set(all.map((c) => c.body.handle));
     const pred = (col) => { const pb = col.parent(); return !pb || !isItem.has(pb.handle); };
     const inF0 = reg >= 0 ? (x, z) => regionOf(x, z) === reg : inArea;
@@ -1024,10 +1039,10 @@ async function main() {
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     f.loops.forEach((l, i) => { if (reg >= 0 ? i === reg : f.depth[i] === 0) for (const p of l) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } });
     if (rng) { x0 = Math.max(x0, rng.x - rng.r); x1 = Math.min(x1, rng.x + rng.r); z0 = Math.max(z0, rng.z - rng.r); z1 = Math.min(z1, rng.z + rng.r); }
-    const wasPlacing = placingNow; placingNow = true;
-    const c = addBody(drawColor(), state.kind, { x: 0, y: y0, z: 0 }, ORI[0], sc);
-    if (!c) { placingNow = wasPlacing; return false; }
-    const b = c.body; let n = 0, found = false;
+    // 調べるための仮の物体(アイテムの一覧には入れない・ほかに影響しないよう、衝突しない検査用にする)
+    const K = KINDS[state.kind], b = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, y0, 0));
+    for (const cd of slimCols(state.kind, K.cols())) { if (!cd) { world.removeRigidBody(b); return false; } world.createCollider(scaleDesc(cd, sc).setSensor(true), b); }
+    const c = { body: b, kind: state.kind, sc }; let n = 0, found = false;
     const slide = () => { let best = Infinity; for (let i = 0; i < b.numColliders(); i++) { const col = b.collider(i); const h = world.castShape(col.translation(), col.rotation(), DOWN, col.shape, 0, 1000, true, undefined, undefined, undefined, b, pred); if (h && h.time_of_impact < best) best = h.time_of_impact; } return best === Infinity ? null : best; };
     const hits = () => { for (let i = 0; i < b.numColliders(); i++) { const col = b.collider(i); let hit = false; world.intersectionsWithShape(col.translation(), col.rotation(), col.shape, () => { hit = true; return false; }, undefined, undefined, undefined, b, pred); if (hit) return true; } return false; };
     const tryAt = (x, z, q) => {
@@ -1044,22 +1059,48 @@ async function main() {
         let narrow = false; for (let k = 0; k < 12 && !narrow; k++) { const an = k * Math.PI / 6; if (!inF0(x + 0.9 * R * Math.cos(an), z + 0.9 * R * Math.sin(an))) narrow = true; }
         if (narrow) { const al = aligned(x, z, inF0); for (const q of al.list) { b.setRotation(q, false); if (suppDir(c, [al.nx, 0, al.nz]) + suppDir(c, [-al.nx, 0, -al.nz]) > al.w + 0.02) continue; /* 床の幅より太い向きは、試すまでもなく入らない */ if (tryAt(al.x, al.z, q)) { found = true; break; } } }
         else for (const q of ORI) if (tryAt(x, z, q)) { found = true; break; }
-        if (++n % 20 === 0) await new Promise((r) => setTimeout(r, 0));
+        if (++n % 20 === 0) { await new Promise((r) => setTimeout(r, 0)); if (job !== undefined && job !== fitJob) throw FITCANCEL; }
       }
-    } finally { removeClip(c); placingNow = wasPlacing; }
+    } finally { world.removeRigidBody(b); }
     return found;
   }
-  async function suggestScale(reg, rng) {
+  async function suggestScale(reg, rng, job) {
     const s0 = ksOf(state.kind);
-    if (await wallFits(reg, rng, s0)) return { full: true };
+    if (await wallFits(reg, rng, s0, job)) return { full: true };
     const top = Math.ceil(s0 * 10 - 1e-6) - 1; // いまより小さい、0.1刻みの倍率の最大
-    if (top < 1 || !(await wallFits(reg, rng, 0.1))) return { none: true };
+    if (top < 1 || !(await wallFits(reg, rng, 0.1, job))) return { none: true };
     let lo = 1, hi = top + 1; // lo: 入る / hi: 入らない(0.1刻みの番号)
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (await wallFits(reg, rng, mid / 10)) lo = mid; else hi = mid; }
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (await wallFits(reg, rng, mid / 10, job)) lo = mid; else hi = mid; }
     return { sc: lo / 10 };
   }
+  // ---- 入る倍率の下ごしらえ: 設定を変えて少し置いたら、裏で全部の床を調べておく(タップしたとき、すぐ出せるように) ----
+  const fitCache = new WeakMap(); // 枠 → Map("種類|倍率|壁高|床番号" → 結果)
+  const fitKeyOf = (reg) => `${state.kind}|${ksOf(state.kind)}|${state.wallH}|${reg}`;
+  const fitGet = (reg) => { const m = state.frame && fitCache.get(state.frame); return m ? m.get(fitKeyOf(reg)) : undefined; };
+  async function runFit() {
+    const f = state.frame; if (!f || f.gone || f.carried || filling || fitBusy) return;
+    const job = ++fitJob; fitBusy = true;
+    try {
+      const order = f.loops.map((l, i) => i).sort((a, b) => f.loops[b].length - f.loops[a].length);
+      for (const reg of order) {
+        if (job !== fitJob) return;
+        let m = fitCache.get(f); if (!m) { m = new Map(); fitCache.set(f, m); }
+        const k = fitKeyOf(reg); if (m.has(k)) continue;
+        m.set(k, await suggestScale(reg, null, job));
+      }
+    } catch (e) { if (e !== FITCANCEL) throw e; } finally { fitBusy = false; }
+  }
+  let fitSig = '', fitAt = 0;
+  setInterval(() => {
+    const f = state.frame; if (!f || f.gone || f.carried || filling) return;
+    const sig = `${state.kind}|${ksOf(state.kind)}|${state.wallH}|${f.loops.length}|${state.dxf ? state.dxf.name : ''}|${state.scaleMM}`;
+    if (sig !== fitSig + '' || f !== fitFrame) { fitSig = sig; fitFrame = f; fitAt = performance.now(); fitJob++; return; }
+    if (!fitBusy && performance.now() - fitAt > 2000 && f.loops.some((l, i) => fitGet(i) === undefined)) runFit();
+  }, 1000);
+  let fitFrame = null; window.__fit = fitGet;
   async function placeInstant(reg, rng) {
     if (filling) return;
+    fitJob++; while (fitBusy) await new Promise((r) => setTimeout(r, 5));
     const f = state.frame;
     if (!f || f.gone || f.carried) { toast('いまは積めません。'); return; }
     if (typeof reg !== 'number' || reg < 0) reg = -1;
@@ -1149,9 +1190,10 @@ async function main() {
     const stopped = fillStop; fillStop = false;
     if (added.length) state.undo.push(added);
     if (!placed && !stopped) {
-      const sg = await suggestScale(reg, rng);
-      if (sg.sc) toast(`${sg.sc.toFixed(1)}倍にすると入ります`);
-      else toast('この床には、このアイテムを置ける場所がありませんでした。');
+      const cached = !rng && reg >= 0 ? fitGet(reg) : undefined;
+      const sg = cached !== undefined ? cached : await suggestScale(reg, rng);
+      if (sg.sc) toastStay(`${sg.sc.toFixed(1)}倍にすると入ります`);
+      else toastStay('この床には、このアイテムを置ける場所がありませんでした。');
       return;
     }
     toast(`${stopped ? '途中で止めました' : '枠の高さまで積みました'}(${placed}個を追加・全部で${all.length}個・${((performance.now() - t0) / 1000).toFixed(1)}秒)。`);
