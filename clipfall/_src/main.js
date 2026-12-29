@@ -586,7 +586,7 @@ async function main() {
     updateLight();
     const nCut = cut.filter((x) => x).length, nIsl = cut.length - nCut;
     const outer = loopsCm.filter((l, i) => depth[i] === 0).flat();
-    $('info').textContent = `壁で囲まれたエリア ${cut.length}か所(くりぬく ${nCut} / 残す ${nIsl}) 約${(Math.max(...outer.map((p) => p[0]), 0) * 2).toFixed(1)}×${(Math.max(...outer.map((p) => p[1]), 0) * 2).toFixed(1)} cm / 閉じていない線 ${open.length}`;
+    $('info').textContent = `床 ${cut.length}か所 約${(Math.max(...outer.map((p) => p[0]), 0) * 2).toFixed(1)}×${(Math.max(...outer.map((p) => p[1]), 0) * 2).toFixed(1)} cm / 閉じていない線 ${open.length}`;
     $('warn').textContent = open.length ? `閉じていない線が${open.length}本あります。「つなぎ許容」を大きくすると閉じるかもしれません。` : (loops.length ? '' : '閉じた輪郭が見つかりません。');
     $('liftBtn').textContent = '持ち上げる';
     $('liftBtn').disabled = false;
