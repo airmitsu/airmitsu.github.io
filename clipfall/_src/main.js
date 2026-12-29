@@ -1464,7 +1464,7 @@ async function main() {
       v: 1, ts: Date.now(), dxf: state.dxfText || null, name: state.dxf ? state.dxf.name : '', fromCad: !!(state.dxf && state.dxf.fromCad),
       scaleMM: state.scaleMM, tol: state.tolDXF, lockC: state.lockC || null, cut: state.cut.slice(),
       wallH: $('wallh').value, contain: $('contain').checked, gone: !!(f && f.gone), lw: f ? f.liftW : true, lp: f ? f.liftP : true,
-      kind: state.kind, ks: state.ks || {}, gloss: state.gloss, colors: entries.map((e) => ({ hex: e.hex, ratio: e.ratio })), clips, cad,
+      lids: Object.keys(state.lids || {}).map(Number), lidClear: $('lidClear').checked, kind: state.kind, ks: state.ks || {}, gloss: state.gloss, colors: entries.map((e) => ({ hex: e.hex, ratio: e.ratio })), clips, cad,
     };
   }
   function markGone(f, w, p) { finishLift(f, w, p); }
@@ -1484,6 +1484,8 @@ async function main() {
       $('tol').value = fmt(state.tolDXF);
       buildFrame(true);
       syncSize();
+      $('lidClear').checked = !!s.lidClear;
+      if (!s.gone) for (const r of s.lids || []) if (state.frame && state.frame.cut[r] && !state.lids[r]) putRegionLid(r);
     }
     for (const q of s.clips || []) restoreClip({ e: q[0], k: q[1], p: { x: q[2], y: q[3], z: q[4] }, r: { x: q[5], y: q[6], z: q[7], w: q[8] }, s: q[9] });
     const f = state.frame;
@@ -1502,7 +1504,7 @@ async function main() {
     for (const c of all) a += c.x * 1.3 + c.y * 1.7 + c.z * 1.1;
     const cad = cadWin(); let cl = 0;
     if (cad) try { cl = JSON.stringify(cad.CAD.items()).length; } catch (e) {}
-    return [all.length, a.toFixed(2), state.cut.join(''), state.scaleMM, state.tolDXF, $('wallh').value, !!(f && f.gone), entries.map((e) => e.hex + e.ratio).join(), state.kind, cl, state.dxfText ? state.dxfText.length : 0].join('|');
+    return [all.length, a.toFixed(2), state.cut.join(''), Object.keys(state.lids || {}).join('.') + $('lidClear').checked, state.scaleMM, state.tolDXF, $('wallh').value, !!(f && f.gone), entries.map((e) => e.hex + e.ratio).join(), state.kind, cl, state.dxfText ? state.dxfText.length : 0].join('|');
   }
   async function saveNow(force) {
     if (saving || state.precise) return false;
