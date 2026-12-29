@@ -915,7 +915,7 @@ async function main() {
     }
     return best === Infinity ? null : best;
   }
-  function refreshQ() { const d = world.timestep; world.timestep = 1e-6; world.step(); world.timestep = d; } // 当たり判定の検索用の表を更新する(物理はほとんど進まない)
+  function refreshQ() { const g = world.gravity; world.gravity = { x: 0, y: 0, z: 0 }; world.step(); world.gravity = g; } // 当たり判定の検索用の表を更新する(物理はほとんど進まない)
   function putAt(c, x, z, q, y0) {
     const b = c.body;
     b.setTranslation({ x, y: y0, z }, false); b.setRotation(q, false); b.setLinvel(ZERO, false); b.setAngvel(ZERO, false);
