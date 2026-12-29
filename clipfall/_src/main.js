@@ -830,6 +830,8 @@ async function main() {
     f.loops.forEach((l, i) => { if (f.depth[i] > bd && pipPts(l, x, z)) { best = i; bd = f.depth[i]; } });
     return best;
   }
+  function lidLook(mesh) { const t = $('lidClear').checked; mesh.material.transparent = t; mesh.material.opacity = t ? 0.45 : 1; mesh.material.depthWrite = !t; mesh.material.needsUpdate = true; }
+  $('lidClear').addEventListener('change', () => { for (const L of Object.values(state.lids || {})) lidLook(L.mesh); });
   function putRegionLid(r) {
     const f = state.frame, H = state.wallH, T = 0.3;
     const l = f.loops[r];
@@ -847,9 +849,9 @@ async function main() {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x8fb0e8, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x8fb0e8, side: THREE.DoubleSide }));
     scene.add(mesh);
-    state.lids[r] = { body, mesh, H };
+    lidLook(mesh); state.lids[r] = { body, mesh, H };
   }
   function dropLid(r, del) {
     const L = state.lids[r]; if (!L) return 0;
