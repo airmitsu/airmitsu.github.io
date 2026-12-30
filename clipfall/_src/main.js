@@ -110,8 +110,6 @@ async function main() {
   const RSTEPS = [0.25, 0.5, 0.75, 1, 1.5, 2];
   const spreadCm = () => parseFloat($('spread').value) * itemSize();
   const removeRadiusCm = () => RSTEPS[(parseInt($('rradius').value) || 3) - 1] * itemSize();
-  const LIFT_SPEEDS = [0.4, 0.7, 1.0, 1.5, 2.5, 4, 7];
-  const liftSpeed = () => LIFT_SPEEDS[(parseInt($('liftspeed').value) || 4) - 1];
   const geoOf = (kind, q) => {
     if (!geoCache[kind + q]) {
       const g = KINDS[kind].geo(q), n = g.attributes.position.count;
@@ -335,7 +333,7 @@ async function main() {
     }
   }
   let clearing = false;
-  // 積んだアイテムは、物理のボタンを押す・持ち上げるまで、完全に固定しておく(関係ない所で動かないように)
+  // 積んだアイテムは、物理のボタンを押す・枠を消すまで、完全に固定しておく(関係ない所で動かないように)
   function holdAll() {
     for (const c of all) {
       if (c.st) continue;
@@ -603,9 +601,8 @@ async function main() {
     const outer = loopsCm.filter((l, i) => depth[i] === 0).flat();
     $('info').textContent = `床 ${cut.length}か所 約${(Math.max(...outer.map((p) => p[0]), 0) * 2).toFixed(1)}×${(Math.max(...outer.map((p) => p[1]), 0) * 2).toFixed(1)} cm / 閉じていない線 ${open.length}`;
     $('warn').textContent = open.length ? `閉じていない線が${open.length}本あります。「つなぎ許容」を大きくすると閉じるかもしれません。` : (loops.length ? '' : '閉じた輪郭が見つかりません。');
-    $('liftBtn').textContent = '持ち上げる';
+    $('liftBtn').textContent = '枠を消す';
     $('liftBtn').disabled = false;
-    $('liftFrame').disabled = $('liftPlate').disabled = false;
   }
 
   function insideFrame(x, z) {
@@ -1433,7 +1430,7 @@ async function main() {
   function holeDown(e) {
     const f = state.frame;
     if (!f) return;
-    if (f.carried || f.gone) { say('持ち上げ始めたあとは変更できません。「外す前に戻す」を押してね。'); return; }
+    if (f.carried || f.gone) { say('枠を消したあとは変更できません。「外す前に戻す」を押してね。'); return; }
     const lidMode = state.mode === 'putlid' || state.mode === 'dellid';
     const g = groundAt(e.clientX, e.clientY, lidMode ? state.wallH : undefined); // 蓋は枠の上端の高さで狙う
     if (!g) return;
@@ -1589,7 +1586,7 @@ async function main() {
   window.__sync = syncSize;
   const adjust = () => {
     const f = state.frame;
-    if (f && (f.carried || f.gone)) { toast('持ち上げ始めたあとは調整できません。「外す前に戻す」を押してね。'); syncSize(); return false; }
+    if (f && (f.carried || f.gone)) { toast('枠を消したあとは調整できません。「外す前に戻す」を押してね。'); syncSize(); return false; }
     return true;
   };
   const rebuildKeep = () => { buildFrame(true); for (const c of all) c.body.wakeUp(); syncSize(); };
@@ -1603,7 +1600,7 @@ async function main() {
   $('wallh').addEventListener('change', () => {
     const v = parseFloat($('wallh').value);
     if (!(v > 0)) return;
-    if (state.frame && (state.frame.carried || state.frame.gone)) { toast('持ち上げ始めたあとは調整できません。'); return; }
+    if (state.frame && (state.frame.carried || state.frame.gone)) { toast('枠を消したあとは調整できません。'); return; }
     state.wallH = v;
     const f = state.frame;
     if (!f) buildFrame(); else if (!f.gone) { makeWalls(f); setLidHeight(v); }
@@ -1633,7 +1630,7 @@ async function main() {
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     // すりきる: 枠の高さを超えているアイテムを、動かさずにその場で取り除く
     const f = state.frame, H = state.wallH;
-    if (f && (f.lifting || f.carried || f.gone)) { toast(f.gone || f.carried ? '持ち上げ始めたあとは使えません。' : 'いまは使えません。'); return; }
+    if (f && (f.lifting || f.carried || f.gone)) { toast(f.gone || f.carried ? '枠を消したあとは使えません。' : 'いまは使えません。'); return; }
     let n = 0;
     for (const c of all.slice()) { if (c.body.translation().y > H) { removeClip(c); n++; } }
     state.dirtyAll = true;
@@ -1643,19 +1640,19 @@ async function main() {
     touchAct(); unfixAll();
     if (state.precise) { toast('印刷チェックの間は操作できません。'); return; }
     const f = state.frame;
-    if (!f || f.gone || f.shake) return;
-    if (!f.lifting && !f.carried) {
-      if (!$('liftFrame').checked && !$('liftPlate').checked) { toast('持ち上げるものを選んでください。'); return; }
-      f.liftW = $('liftFrame').checked; f.liftP = $('liftPlate').checked; f.full.visible = f.liftP;
-      $('liftFrame').disabled = $('liftPlate').disabled = true;
-      state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, s: c.sc, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; });
-      $('restoreBtn').disabled = false; f.carried = true;
-      for (const c of all) { c.carried = f.liftP && !inArea(c.x, c.z); c.y0 = c.y; }
-      releaseStatic();
-      for (const c of all) c.body.wakeUp();
-    }
-    f.lifting = !f.lifting;
-    $('liftBtn').textContent = f.lifting ? '一時停止' : '持ち上げる';
+    if (!f || f.gone || f.shake || filling) return;
+    state.snap = all.map((c) => { const p = c.body.translation(), r = c.body.rotation(); return { e: entries.indexOf(c.entry), k: c.kind, s: c.sc, p: { x: p.x, y: p.y, z: p.z }, r: { x: r.x, y: r.y, z: r.z, w: r.w } }; });
+    $('restoreBtn').disabled = false;
+    const stray = f.pbody ? all.filter((c) => !inArea(c.x, c.z)) : []; // 容器の底板の上にあるものは、底板といっしょに取り除く
+    for (const c of stray) removeClip(c);
+    const done = finishLift(f, true, true); // 枠は、ぱっと消える
+    releaseStatic();
+    for (const c of all) c.body.wakeUp();
+    settleNow(Math.min(10, Math.max(1, parseFloat($('idleSec').value) || 3)) * 1000); // 物理を働かせて、落ち着かせる
+    holdAll();
+    for (const c of all) { const t = c.body.translation(); c.x = t.x; c.y = t.y; c.z = t.z; c.synced = false; }
+    state.dirtyAll = true; touchAct();
+    toast(`${done}${stray.length ? '(容器の底板の上のアイテム ' + stray.length + '個はいっしょに取り除きました)' : ''}。`);
   });
   $('sample').addEventListener('click', () => loadDXFText(sampleDXF(), 'サンプル(丸角の枠+円の島)'));
   $('file').addEventListener('change', async (e) => {
@@ -1848,7 +1845,7 @@ async function main() {
     }
     if (++state.liftTick % 8 === 0) for (const c of all) c.body.wakeUp();
   }
-  const liftDoneText = (w, p) => (w && p ? '枠と容器の底板は外れました' : w ? '枠は外れました' : '容器の底板は外れました');
+  const liftDoneText = () => '枠を消しました';
   function finishLift(f, w, p) {
     unfixAll();
     touchAct();
@@ -1856,27 +1853,11 @@ async function main() {
     if (p && f.pbody) { world.removeRigidBody(f.pbody); f.pbody = null; f.plateGroup.visible = false; }
     f.liftW = w; f.liftP = p; f.gone = true; f.lifting = false; f.full.visible = p;
     $('liftBtn').textContent = liftDoneText(w, p); $('liftBtn').disabled = true;
-    $('liftFrame').checked = w; $('liftPlate').checked = p; $('liftFrame').disabled = $('liftPlate').disabled = true;
     return liftDoneText(w, p);
   }
   function stepPhysics() {
     const f = state.frame;
     if (f && f.shake) shakeStep(f);
-    if (f && f.lifting && !f.gone) {
-      const sp = liftSpeed();
-      f.lift += sp * PHYS_DT;
-      if (state.liftTick % 8 === 7) for (const c of all) c.body.wakeUp();
-      if (++state.liftTick % 8 === 0) for (const c of all) { if (!c.carried && c.y0 !== undefined && c.body.translation().y > c.y0 + 0.5) c.carried = true; } // 枠に引っかかって上がったものも、いっしょに取り除く
-      if (f.liftW && f.body) f.body.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
-      if (f.liftP && f.pbody) f.pbody.setNextKinematicTranslation({ x: 0, y: f.lift, z: 0 });
-      if (f.lift > (parseFloat($('wallh').value) || state.wallH || 6) * 1.5) {
-        const stray = all.filter((c) => c.carried);
-        for (const c of stray) removeClip(c);
-        const done = finishLift(f, f.liftW, f.liftP);
-        for (const c of all) c.body.wakeUp();
-        toast(`${done}${stray.length ? '(容器の底板の上のアイテム ' + stray.length + '個はいっしょに取り除きました)' : ''}。`);
-      }
-    }
     world.step();
   }
   function frame(now) {
@@ -2014,7 +1995,7 @@ async function main() {
     }
     for (const q of s.clips || []) restoreClip({ e: q[0], k: q[1], p: { x: q[2], y: q[3], z: q[4] }, r: { x: q[5], y: q[6], z: q[7], w: q[8] }, s: q[9] });
     const f = state.frame;
-    state.snap = null; $('restoreBtn').disabled = true; $('liftBtn').disabled = false; $('liftBtn').textContent = '持ち上げる'; $('liftFrame').disabled = $('liftPlate').disabled = false; $('liftFrame').checked = $('liftPlate').checked = true;
+    state.snap = null; $('restoreBtn').disabled = true; $('liftBtn').disabled = false; $('liftBtn').textContent = '枠を消す';
     if (f && s.gone) markGone(f, s.lw !== false, s.lp !== false);
     holdAll();
     state.dirtyAll = true;
@@ -2119,9 +2100,8 @@ async function main() {
   const updLabels = () => {
     $('spreadLbl').textContent = '最大' + parseFloat($('spread').value) + '個分';
     $('rradLbl').textContent = '長さの' + RSTEPS[(parseInt($('rradius').value) || 3) - 1] + '倍';
-    $('liftLbl').textContent = $('liftspeed').value + '/7';
   };
-  for (const id of ['spread', 'rradius', 'liftspeed']) $(id).addEventListener('input', updLabels);
+  for (const id of ['spread', 'rradius']) $(id).addEventListener('input', updLabels);
   updLabels();
 
   // テスト用
@@ -2129,7 +2109,7 @@ async function main() {
   window.__pc = {
     load: loadDXFText, count: () => all.length, setMode,
     spawnAt: (x, z, n) => { for (let i = 0; i < n; i++) { const sy = 6 + i * 0.9; spawnClip(x + (Math.random() - 0.5) * 2, sy, z + (Math.random() - 0.5) * 2); } },
-    lift: () => { state.frame.lifting = true; }, state, all, camera,
+    state, all, camera,
     stepN: (n) => { for (let i = 0; i < n; i++) stepPhysics(); },
     saveNow, snapshot, applySnapshot, insideFrame, inArea, regionOf, spreadCm, renderer, scene, world, putRegionLid, spawnClip, settleNow, topYOf, RAPIER, placeInstant, runPhysics, holdAll, releaseStatic, setRange, undoOnce,
     gapPct: (reg) => { const H = state.wallH; let n = 0, g = 0; for (let x = -14; x <= 14; x += 0.4) for (let z = -14; z <= 14; z += 0.4) { if (regionOf(x, z) !== reg) continue; n++; const hit = world.castRay(new RAPIER.Ray({ x, y: H + 20, z }, { x: 0, y: -1, z: 0 }), 60, true); const y = hit ? H + 20 - hit.timeOfImpact : 0; if (y < 0.3) g++; } return [n, g]; },
