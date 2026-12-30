@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import RAPIER from '@dimforge/rapier3d-compat';
+import WORKER_SRC from './worker_bundle.txt';
 import { parseDXF, linkChains, faceLoops, bboxOf, sampleDXF } from './dxf.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1098,6 +1099,45 @@ async function main() {
     if (!fitBusy && performance.now() - fitAt > 2000 && f.loops.some((l, i) => fitGet(i) === undefined)) runFit();
   }, 1000);
   let fitFrame = null; window.__fit = fitGet;
+
+  // ---- 並列計算: 「どこに・どの向きで置けるか」を別スレッド(ワーカー)に調べさせ、確定は本体が順に行う ----
+  function serShape(sh, tr, rot) {
+    const o = { tr: [tr.x, tr.y, tr.z], rot: [rot.x, rot.y, rot.z, rot.w] };
+    if (sh.vertices) { o.k = 'hull'; o.v = Array.from(sh.vertices); }
+    else if (sh.halfExtents) { o.k = 'cuboid'; o.hx = sh.halfExtents.x; o.hy = sh.halfExtents.y; o.hz = sh.halfExtents.z; }
+    else if (sh.halfHeight !== undefined) { o.k = sh.type === RAPIER.ShapeType.Capsule ? 'cap' : 'cyl'; o.hh = sh.halfHeight; o.r = sh.radius; }
+    else { o.k = 'ball'; o.r = sh.radius; }
+    return o;
+  }
+  const serBody = (b) => { const L = []; for (let i = 0; i < b.numColliders(); i++) { const col = b.collider(i); L.push(serShape(col.shape, col.translation(), col.rotation())); } return L; };
+  async function makePool(S, candSpec) {
+    const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    const url = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
+    const statics = []; world.colliders.forEach((col) => { statics.push(serShape(col.shape, col.translation(), col.rotation())); });
+    const ws = [];
+    const wait = (w, type) => new Promise((res, rej) => { w.onmessage = (e) => { if (e.data.type === 'error') rej(new Error(e.data.msg)); else if (e.data.type === type) res(e.data); }; w.onerror = (e) => rej(new Error(e.message)); });
+    for (let i = 0; i < n; i++) { const w = new Worker(url); ws.push(w); }
+    await Promise.all(ws.map((w) => { const p = wait(w, 'ready'); w.postMessage({ type: 'init', S, statics, candSpec }); return p; }));
+    return {
+      n, ws,
+      async add(list) { if (!list.length) return; await Promise.all(ws.map((w) => { const p = wait(w, 'added'); w.postMessage({ type: 'add', statics: list }); return p; })); },
+      async eval(pts) { // pts: [[x,z],...] → Float32Array(8個ずつ)
+        const out = new Float32Array(pts.length * 8), CH = 4, jobs = [];
+        for (let i = 0; i < pts.length; i += CH) jobs.push(i);
+        let next = 0;
+        await Promise.all(ws.map(async (w) => {
+          while (next < jobs.length) {
+            const i0 = jobs[next++], sub = pts.slice(i0, i0 + CH), arr = new Float64Array(sub.length * 2);
+            sub.forEach((p, k) => { arr[k * 2] = p[0]; arr[k * 2 + 1] = p[1]; });
+            const p = wait(w, 'res'); w.postMessage({ type: 'eval', id: i0, pts: arr });
+            const r = await p; out.set(r.out, i0 * 8);
+          }
+        }));
+        return out;
+      },
+      close() { ws.forEach((w) => w.terminate()); URL.revokeObjectURL(url); },
+    };
+  }
   async function placeInstant(reg, rng) {
     if (filling) return;
     fitJob++; while (fitBusy) await new Promise((r) => setTimeout(r, 5));
@@ -1118,6 +1158,8 @@ async function main() {
     const y0 = H + ext + 3, lowLimit = H - Math.max(R * 0.35, 0.3);
     filling = true; fillStop = false; physHold = true; placingNow = true; $('fillRow').style.display = '';
     holdAll(); refreshQ();
+    let lastYield = performance.now(); // 画面を更新させるのは、0.15秒に1回でよい(毎回だと、待つだけで時間が食われる)
+    const maybeYield = async (msg) => { if (performance.now() - lastYield > 150) { toast(msg); await new Promise((r) => setTimeout(r, 0)); lastYield = performance.now(); } };
     const t0 = performance.now(); let placed = 0, fails = 0, tries = 0; const dbg = window.__plc = { high: 0, nobody: 0, nosweep: 0, over: 0, okpt: 0, ex: [] };
     const MAXFAIL = 60;
     try {
@@ -1145,41 +1187,55 @@ async function main() {
         holdAll(); refreshQ();
         placed++; fails = 0; added.push(c);
         { let lo = 0; for (const q of all) if (q.body.translation().y < -0.1) lo++; if (lo && !dbg.firstLow) dbg.firstLow = { placed, lo, y: c.body.translation().y, phase: 1 }; }
-        if (placed % 20 === 0) { toast(`積んでいます… ${placed}個`); await new Promise((r) => setTimeout(r, 0)); }
+        await maybeYield(`積んでいます… ${placed}個`);
       }
-      // ねじ込み: 空いている所を1つずつ回り、160通りの向きを全部ためして、入るものを置く
-      // 粗い間隔 → 細かい間隔の順に、空いている所を回る(置き場所が1点ずれるだけで入る隙間も、拾うため)
-      for (const [lv, OL] of [[0.25, ORI]]) { // 失敗した場所は、あとから積んでも入るようにはならないので、1周でよい
-        const sp = Math.max(R * lv, 0.12), dead = new Set(), keyOf = (x, z) => Math.round((x - x0) / sp) * 100003 + Math.round((z - z0) / sp);
-        for (let pass = 0; pass < 1 && !fillStop; pass++) {
-          const pts = [];
+      // ねじ込み: 空いている所を、低い順に回る。「置ける向き」の計算は複数のワーカーで同時に行い、確定は本体が低い順に行う
+      {
+        const sp = Math.max(R * 0.25, 0.12), dead = new Set(), keyOf = (x, z) => Math.round((x - x0) / sp) * 100003 + Math.round((z - z0) / sp);
+        const K = KINDS[state.kind], sc = ksOf(state.kind);
+        const candSpec = slimCols(state.kind, K.cols()).map((cd) => { scaleDesc(cd, sc); return serShape(cd.shape, cd.translation, cd.rotation || { x: 0, y: 0, z: 0, w: 1 }); });
+        const S = { y0, H, R, sc, supports: supportsOf(state.kind), loops: f.loops, depth: f.depth, cut: f.cut, reg, rng: rng || null };
+        const pool = await makePool(S, candSpec);
+        try {
+          let pts = [];
           for (let x = x0; x <= x1; x += sp) for (let z = z0; z <= z1; z += sp) {
-            if (dead.has(keyOf(x, z)) || !okPt(x, z)) continue;
+            if (!okPt(x, z)) continue;
             const y = surf(x, z); if (y < lowLimit) pts.push([x, z, y]);
           }
           pts.sort((a, b) => a[2] - b[2]);
-          let got = 0;
-          for (let i = 0; i < pts.length && !fillStop; i++) {
-            let [px, pz] = pts[i]; const ox = px, oz = pz;
-            if (surf(px, pz) >= lowLimit) continue;
-            const c = addBody(drawColor(), state.kind, { x: px, y: y0, z: pz }, ORI[0]);
-            if (!c) break;
-            let bestTop = 1e9, bq = null;
-            // 壁に近い(細い床の)点は、床ののびる向きにそろえて幅の真ん中へ寄せた向きだけを試す。広い所は、160通りを試す
-            let narrow = false; for (let k = 0; k < 12 && !narrow; k++) { const an = k * Math.PI / 6; if (!inF0(px + 0.9 * R * Math.cos(an), pz + 0.9 * R * Math.sin(an))) narrow = true; }
-            if (narrow) {
-              const al = aligned(px, pz, inF0);
-              for (const q of al.list) { const top = putAt(c, al.x, al.z, q, y0); if (top !== null && top <= H && top < bestTop && !overlapsAt(c) && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; px = al.x; pz = al.z; } }
-            } else {
-              for (const q of OL) { const top = putAt(c, px, pz, q, y0); if (top !== null && top <= H && top < bestTop && !overlapsAt(c) && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; } }
+          let total = pts.length, doneN = 0, pend = pts;
+          const D = 2 * ext + 0.3, D2 = D * D, BATCH = 48 * pool.n;
+          while (pend.length && !fillStop) {
+            // 互いに影響しない(離れた)点だけを選んで、同時に調べる。近い点は、あとの回に回す
+            const sel = [], rest = [], hash = new Map();
+            for (const p of pend) {
+              if (sel.length >= BATCH) { rest.push(p); continue; }
+              const cx = Math.floor(p[0] / D), cz = Math.floor(p[1] / D); let ok = true;
+              for (let i = -1; i <= 1 && ok; i++) for (let j = -1; j <= 1 && ok; j++) { const L = hash.get((cx + i) * 100003 + cz + j); if (L) for (const q of L) if ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 < D2) { ok = false; break; } }
+              if (!ok) { rest.push(p); continue; }
+              sel.push(p); const k = cx * 100003 + cz; (hash.get(k) || hash.set(k, []).get(k)).push(p);
             }
-            if (!bq) { removeClip(c); dead.add(keyOf(ox, oz)); }
-            else if ((putAt(c, px, pz, bq, y0), overlaps(c.body) || c.body.translation().y < -0.05 || (rng && !inCircle(c, rng)))) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); dead.add(keyOf(ox, oz)); }
-            else { c.reg0 = regionOf(px, pz); holdAll(); refreshQ(); placed++; got++; added.push(c); }
-            if (i % 8 === 7) { toast(`ねじ込んでいます… ${placed}個(間隔${lv}・${pass + 1}周目・${i + 1}/${pts.length})`); await new Promise((r) => setTimeout(r, 0)); }
+            const part = sel.filter((p) => { if (surf(p[0], p[1]) < lowLimit) return true; doneN++; return false; });
+            if (part.length) {
+              dbg.rounds = (dbg.rounds || 0) + 1;
+              const out = await pool.eval(part.map((p) => [p[0], p[1]]));
+              const fresh = [];
+              for (let i = 0; i < part.length && !fillStop; i++) {
+                const [ox, oz] = part[i], o = i * 8; doneN++;
+                if (!out[o]) continue;
+                const q = { x: out[o + 1], y: out[o + 2], z: out[o + 3], w: out[o + 4] }, px = out[o + 5], pz = out[o + 6];
+                const c = addBody(drawColor(), state.kind, { x: px, y: y0, z: pz }, ORI[0]);
+                if (!c) { fillStop = true; break; }
+                const top = putAt(c, px, pz, q, y0);
+                if (top === null || top > H || overlaps(c.body) || c.body.translation().y < -0.05 || (rng && !inCircle(c, rng))) { dbg.pen = (dbg.pen || 0) + 1; removeClip(c); continue; }
+                c.reg0 = regionOf(px, pz); holdAll(); refreshQ(); placed++; added.push(c); fresh.push(...serBody(c.body));
+              }
+              await pool.add(fresh);
+              await maybeYield(`ねじ込んでいます… ${placed}個(${Math.min(doneN, total)}/${total})`);
+            }
+            pend = rest;
           }
-          if (!got) break;
-        }
+        } finally { pool.close(); }
       }
     } finally {
       holdAll();
@@ -1825,6 +1881,8 @@ async function main() {
   }
   function frame(now) {
     requestAnimationFrame(frame);
+    if (filling && now - (frame.lr || 0) < 500) return; // 積んでいる間は、描画を0.5秒に1回にして、計算に時間を回す
+    frame.lr = now;
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     const lf = state.frame && state.frame.lifting && !state.frame.gone;
