@@ -110,3 +110,10 @@ export function makePoses(specs) {
     quat(yaw, tilt) { return plain(new Quaternion().setFromAxisAngle(Y, yaw).multiply(tilt)); }, // 水平にyaw回してから、立ち方を適用
   };
 }
+
+// 形の中で、いちばん離れた2点の距離(最大寸法)
+export function maxSpan(specs) {
+  const P = pointsOf(specs); let m = 0;
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) { const d = P[i].distanceToSquared(P[j]); if (d > m) m = d; }
+  return Math.sqrt(m);
+}

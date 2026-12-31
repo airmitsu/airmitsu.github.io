@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import WORKER_SRC from './worker_bundle.txt';
-import { makePoses } from './faces.js';
+import { makePoses, maxSpan } from './faces.js';
 import { parseDXF, linkChains, faceLoops, bboxOf, sampleDXF } from './dxf.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1563,6 +1563,7 @@ async function main() {
     addEntry(pal[entries.length % pal.length], 1);
   });
   $('kindSel').addEventListener('change', () => { state.kind = $('kindSel').value; $('kscale').value = ksOf(state.kind); updLabels(); });
+  $('kscale').addEventListener('input', () => { const v = parseFloat($('kscale').value); if (v > 0) { state.ks = state.ks || {}; $('kscale').dataset.t = v; const keep = state.ks[state.kind]; state.ks[state.kind] = v; updLabels(); state.ks[state.kind] = keep; } });
   $('kscale').addEventListener('change', () => {
     let v = parseFloat($('kscale').value);
     if (!(v > 0)) v = 1;
@@ -1987,7 +1988,7 @@ async function main() {
     for (const c of s.colors && s.colors.length ? s.colors : [{ hex: '#c9ced6', ratio: 1 }]) addEntry(c.hex, c.ratio);
     state.gloss = s.gloss ?? state.gloss; $('gloss').value = state.gloss; applyGloss();
     state.ks = s.ks && typeof s.ks === 'object' ? { ...s.ks } : {};
-    state.kind = KINDS[s.kind] ? s.kind : Object.keys(KINDS)[0]; $('kindSel').value = state.kind; $('kscale').value = ksOf(state.kind);
+    state.kind = KINDS[s.kind] ? s.kind : Object.keys(KINDS)[0]; $('kindSel').value = state.kind; $('kscale').value = ksOf(state.kind); updLabels();
     if (s.dxf) {
       loadDXFText(s.dxf, s.name || '保存データ', !!s.fromCad);
       state.scaleMM = s.scaleMM; state.tolDXF = s.tol; state.lockC = s.lockC; state.cut = [];
@@ -2101,7 +2102,15 @@ async function main() {
     requestAnimationFrame(tick);
   })();
 
+  const spanCache = {};
+  const spanOf = (kind) => { // 1倍のときの、最大寸法(cm)
+    if (spanCache[kind] === undefined) {
+      try { spanCache[kind] = maxSpan(KINDS[kind].cols().map((cd) => serShape(cd.shape, cd.translation || { x: 0, y: 0, z: 0 }, cd.rotation || { x: 0, y: 0, z: 0, w: 1 }))); } catch (e) { spanCache[kind] = 0; }
+    }
+    return spanCache[kind];
+  };
   const updLabels = () => {
+    { const sp = spanOf(state.kind) * ksOf(state.kind); $('kscaleDim').textContent = sp > 0 ? '最大 ' + sp.toFixed(2) + ' cm' : ''; }
     $('spreadLbl').textContent = '最大' + parseFloat($('spread').value) + '個分';
     $('rradLbl').textContent = '長さの' + RSTEPS[(parseInt($('rradius').value) || 3) - 1] + '倍';
   };
