@@ -2,10 +2,11 @@
 // 置く(確定する)のは本体の仕事。ここでは何も動かさない。
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
+import { makePoses } from './faces.js';
 
 const DOWN = { x: 0, y: -1, z: 0 }, ZERO = { x: 0, y: 0, z: 0 };
 let world = null, S = null, cand = null;
-let ORI = null;
+let ORI = null, poseGen = null;
 
 const mkOriYaws = (yaws, pitches, rolls) => {
   const out = [], qa = new Quaternion(), qb = new Quaternion(), qc = new Quaternion(), q = new Quaternion();
@@ -118,26 +119,33 @@ const aligned = (px, pz) => {
   const pa = best + Math.PI / 2, side = (sg) => { let d = 0; while (d < 4 && inF0(px + sg * (d + 0.05) * Math.cos(pa), pz + sg * (d + 0.05) * Math.sin(pa))) d += 0.05; return d; };
   const sh = (side(1) - side(-1)) / 2, x = px + sh * Math.cos(pa), z = pz + sh * Math.sin(pa);
   const yaws = []; for (const off of [0, -0.04, 0.04]) for (let k = 0; k < 4; k++) yaws.push(-best + off + k * Math.PI / 2);
-  return { x: inF0(x, z) ? x : px, z: inF0(x, z) ? z : pz, list: mkOriYaws(yaws, [0, 45, 90, 135, 180], [0, 90]) };
+  return { x: inF0(x, z) ? x : px, z: inF0(x, z) ? z : pz, yaws, w: side(1) + side(-1), nx: Math.cos(pa), nz: Math.sin(pa) };
 };
 const okPose = (top) => top !== null && top <= S.H && top < S.bestTop - 0.002 && !(overlaps(cand) || cand.translation().y < -0.05) && (!S.rng || inCircle(S.rng));
 
 const shuffled = (a) => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = b[i]; b[i] = b[j]; b[j] = t; } return b; }; // 試す順番を毎回ばらす(同じ低さの向きから、ランダムに選ぶため)
-const TIE = 0.1; // いちばん低い向きから、これ(cm)以内の向きは、どれを選んでもよい(裏面なども出るよう、ランダムに選ぶ)
 function evalPoint(px, pz, out, o) {
-  const R = S.R;
+  const R = S.R, TIE = 0.05 * S.ext; // いちばん低い向きから、アイテムの大きさの5%以内の向きは、どれを選んでもよい(ランダムに選ぶ)
   let narrow = false;
   for (let k = 0; k < 12 && !narrow; k++) { const an = k * Math.PI / 6; if (!inF0(px + 0.9 * R * Math.cos(an), pz + 0.9 * R * Math.sin(an))) narrow = true; }
   const ok = []; let minTop = 1e9;
-  const tryList = (list, x, z) => {
-    S.bestTop = 1e9; // okPose の「より低い」条件は使わない(全部の候補を集める)
+  const tryList = (list, x, z, al) => {
     for (const q of list) {
+      // 衝突判定の前に、形の外側の点(支持関数)だけで落とせるものを落とす: 枠の高さを超える向き・床の幅より太い向き
+      cand.setRotation(q, false);
+      if (suppDir([0, 1, 0]) + suppDir([0, -1, 0]) > S.H + 0.02) continue;
+      if (al && suppDir([al.nx, 0, al.nz]) + suppDir([-al.nx, 0, -al.nz]) > al.w + 0.02) continue;
       const top = putAt(x, z, q);
       if (top === null || top > S.H || overlaps(cand) || cand.translation().y < -0.05 || (S.rng && !inCircle(S.rng))) continue;
       ok.push({ q, top, x, z }); if (top < minTop) minTop = top;
     }
   };
-  if (narrow) { const al = aligned(px, pz); tryList(al.list, al.x, al.z); } else tryList(ORI, px, pz);
+  const nF = Math.min(poseGen.count, 12), tilts = poseGen.tilts(nF + 3, 3); // 点ごとに、面を最大12個(ランダムな順・毎回選び直し)と、傾けたもの3個
+  let yaws, x = px, z = pz, alg = null;
+  if (narrow) { const al = aligned(px, pz); yaws = al.yaws; x = al.x; z = al.z; alg = al; }
+  else { const ph = Math.random() * 2 * Math.PI / 16; yaws = []; for (let i = 0; i < 16; i++) yaws.push(ph + i * 2 * Math.PI / 16); }
+  const list = []; for (const t of tilts) for (const y of yaws) list.push(poseGen.quat(y, t));
+  tryList(list, x, z, alg);
   const pool = ok.filter((e) => e.top <= minTop + TIE);
   if (!pool.length) { out[o] = 0; return; }
   const e = pool[(Math.random() * pool.length) | 0], q = e.q;
@@ -154,7 +162,7 @@ self.onmessage = async (e) => {
       addStatics(m.statics);
       const rb = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, S.y0, 0));
       for (const s of m.candSpec) { const d = descFrom(s); if (d) world.createCollider(d, rb); }
-      cand = rb; refresh();
+      cand = rb; poseGen = makePoses(m.candSpec); refresh();
       self.postMessage({ type: 'ready' });
     } else if (m.type === 'add') {
       addStatics(m.statics); refresh();

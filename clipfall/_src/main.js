@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import WORKER_SRC from './worker_bundle.txt';
+import { makePoses } from './faces.js';
 import { parseDXF, linkChains, faceLoops, bboxOf, sampleDXF } from './dxf.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1159,6 +1160,10 @@ async function main() {
     const maybeYield = async (msg) => { if (performance.now() - lastYield > 150) { toast(msg); await new Promise((r) => setTimeout(r, 0)); lastYield = performance.now(); } };
     const t0 = performance.now(); let placed = 0, fails = 0, tries = 0; const dbg = window.__plc = { high: 0, nobody: 0, nosweep: 0, over: 0, okpt: 0, ex: [] };
     const MAXFAIL = 60;
+    const sc = ksOf(state.kind);
+    const candSpec = slimCols(state.kind, KINDS[state.kind].cols()).map((cd) => { scaleDesc(cd, sc); return serShape(cd.shape, cd.translation, cd.rotation || { x: 0, y: 0, z: 0, w: 1 }); });
+    const poseGen = makePoses(candSpec); // 形から割り出した、下にして安定する面(立ち方)
+    dbg.faces = poseGen.count;
     try {
       while (fails < MAXFAIL && !fillStop && all.length < MAX_CLIPS && performance.now() - t0 < 60000) {
         tries++;
@@ -1173,8 +1178,9 @@ async function main() {
         const c = addBody(drawColor(), state.kind, { x: bx, y: y0, z: bz }, randQuat());
         if (!c) { dbg.nobody++; fails++; continue; }
         let bestTop = 1e9, bq = null, by2 = 0;
+        const tl = poseGen.tilts(12);
         for (let k = 0; k < 12; k++) {
-          const q = ORI[(Math.random() * ORI.length) | 0], top = putAt(c, bx, bz, q, y0);
+          const q = poseGen.quat(Math.random() * 2 * Math.PI, tl[k]), top = putAt(c, bx, bz, q, y0);
           if (top !== null && top < bestTop && (!rng || inCircle(c, rng))) { bestTop = top; bq = q; by2 = c.body.translation().y; }
         }
         if (!bq || bestTop > H) { if (!bq) dbg.nosweep++; else { dbg.over++; if (dbg.ex.length < 6) dbg.ex.push(['top', bestTop]); } removeClip(c); fails++; continue; }
@@ -1189,9 +1195,7 @@ async function main() {
       // ねじ込み: 空いている所を、低い順に回る。「置ける向き」の計算は複数のワーカーで同時に行い、確定は本体が低い順に行う
       {
         const sp = Math.max(R * 0.25, 0.12), dead = new Set(), keyOf = (x, z) => Math.round((x - x0) / sp) * 100003 + Math.round((z - z0) / sp);
-        const K = KINDS[state.kind], sc = ksOf(state.kind);
-        const candSpec = slimCols(state.kind, K.cols()).map((cd) => { scaleDesc(cd, sc); return serShape(cd.shape, cd.translation, cd.rotation || { x: 0, y: 0, z: 0, w: 1 }); });
-        const S = { y0, H, R, sc, supports: supportsOf(state.kind), loops: f.loops, depth: f.depth, cut: f.cut, reg, rng: rng || null };
+        const S = { y0, H, R, sc, ext, supports: supportsOf(state.kind), loops: f.loops, depth: f.depth, cut: f.cut, reg, rng: rng || null };
         const pool = await makePool(S, candSpec);
         try {
           let pts = [];
