@@ -120,21 +120,28 @@ const aligned = (px, pz) => {
   const yaws = []; for (const off of [0, -0.04, 0.04]) for (let k = 0; k < 4; k++) yaws.push(-best + off + k * Math.PI / 2);
   return { x: inF0(x, z) ? x : px, z: inF0(x, z) ? z : pz, list: mkOriYaws(yaws, [0, 45, 90, 135, 180], [0, 90]) };
 };
-const okPose = (top) => top !== null && top <= S.H && top < S.bestTop && !(overlaps(cand) || cand.translation().y < -0.05) && (!S.rng || inCircle(S.rng));
+const okPose = (top) => top !== null && top <= S.H && top < S.bestTop - 0.002 && !(overlaps(cand) || cand.translation().y < -0.05) && (!S.rng || inCircle(S.rng));
 
+const shuffled = (a) => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = b[i]; b[i] = b[j]; b[j] = t; } return b; }; // 試す順番を毎回ばらす(同じ低さの向きから、ランダムに選ぶため)
+const TIE = 0.1; // いちばん低い向きから、これ(cm)以内の向きは、どれを選んでもよい(裏面なども出るよう、ランダムに選ぶ)
 function evalPoint(px, pz, out, o) {
   const R = S.R;
   let narrow = false;
   for (let k = 0; k < 12 && !narrow; k++) { const an = k * Math.PI / 6; if (!inF0(px + 0.9 * R * Math.cos(an), pz + 0.9 * R * Math.sin(an))) narrow = true; }
-  S.bestTop = 1e9; let bq = null, bx = px, bz = pz;
-  if (narrow) {
-    const al = aligned(px, pz);
-    for (const q of al.list) { const top = putAt(al.x, al.z, q); if (okPose(top)) { S.bestTop = top; bq = q; bx = al.x; bz = al.z; } }
-  } else {
-    for (const q of ORI) { const top = putAt(px, pz, q); if (okPose(top)) { S.bestTop = top; bq = q; } }
-  }
-  if (!bq) { out[o] = 0; return; }
-  out[o] = 1; out[o + 1] = bq.x; out[o + 2] = bq.y; out[o + 3] = bq.z; out[o + 4] = bq.w; out[o + 5] = bx; out[o + 6] = bz; out[o + 7] = S.bestTop;
+  const ok = []; let minTop = 1e9;
+  const tryList = (list, x, z) => {
+    S.bestTop = 1e9; // okPose の「より低い」条件は使わない(全部の候補を集める)
+    for (const q of list) {
+      const top = putAt(x, z, q);
+      if (top === null || top > S.H || overlaps(cand) || cand.translation().y < -0.05 || (S.rng && !inCircle(S.rng))) continue;
+      ok.push({ q, top, x, z }); if (top < minTop) minTop = top;
+    }
+  };
+  if (narrow) { const al = aligned(px, pz); tryList(al.list, al.x, al.z); } else tryList(ORI, px, pz);
+  const pool = ok.filter((e) => e.top <= minTop + TIE);
+  if (!pool.length) { out[o] = 0; return; }
+  const e = pool[(Math.random() * pool.length) | 0], q = e.q;
+  out[o] = 1; out[o + 1] = q.x; out[o + 2] = q.y; out[o + 3] = q.z; out[o + 4] = q.w; out[o + 5] = e.x; out[o + 6] = e.z; out[o + 7] = e.top;
 }
 
 self.onmessage = async (e) => {
