@@ -1281,7 +1281,7 @@ async function main() {
   // 物理を働かせる(指定したタイミングで、アイテムを落ち着かせる)
   function runPhysics() {
     const f = state.frame;
-    if (!f || f.gone || f.carried || filling) return;
+    if (!f || f.carried || filling) return; // 枠を消したあとでも、物理は働かせられる
     const pr = state.physRange;
     const inside = (c) => { if (!pr) return true; const t = c.body.translation(); return Math.hypot(t.x - pr.x, t.z - pr.z) <= pr.r; };
     releaseStatic(inside); // 範囲の中だけ(範囲がなければ全部)、物理を動かす
